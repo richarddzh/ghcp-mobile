@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Copilot Mobile Relay · 安装与配置</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#152d41;background:#f6f8fb;font:16px/1.8 system-ui,"Microsoft YaHei",sans-serif}
+header{background:#10243b;color:white;border-bottom:4px solid #26c4a8;padding:40px 0}
+header div,main,footer{width:min(1060px,100% - 32px);margin:auto}
+header small{color:#87e7d8;font-weight:700;letter-spacing:.12em}
+h1{font-size:clamp(28px,5vw,42px);line-height:1.3;margin:14px 0}
+header p{max-width:47em;color:#d5e1eb}
+a{color:#135b98;text-underline-offset:4px}
+header a{display:inline-block;color:#fff;margin:8px 18px 0 0}
+header a:first-of-type{background:#82eed3;color:#10243b;padding:9px 16px;border-radius:8px;text-decoration:none;font-weight:700}
+main{display:grid;grid-template-columns:200px minmax(0,1fr);gap:24px;align-items:start;margin-top:26px}
+nav{position:sticky;top:20px}
+nav a{display:block;padding:6px;text-decoration:none}
+nav a:hover{text-decoration:underline}
+section{background:white;border:1px solid #dce4ed;border-radius:14px;padding:clamp(16px,3vw,30px);margin-bottom:22px;scroll-margin-top:18px;overflow-wrap:anywhere}
+h2{margin:0 0 14px;font-size:23px}h3{font-size:17px;margin:20px 0 6px}
+p{margin:10px 0}li{margin:6px 0}ol,ul{padding-left:1.4em}
+pre{background:#11273c;color:#e5f1fd;padding:16px;overflow:auto;border-radius:9px;line-height:1.6}
+code,pre{font-family:Consolas,monospace;font-size:14px}
+:not(pre)>code{background:#eff4fa;padding:2px 4px;color:#155780}
+aside{border-left:4px solid #d28c1c;background:#fff6e3;padding:12px 16px;margin:16px 0}
+dt{font-weight:700;margin-top:14px}dd{margin:4px 0 12px}
+footer{padding-bottom:30px;color:#546277;font-size:14px}
+@media(max-width:760px){main{display:block}nav{position:static;margin-bottom:16px}nav a{display:inline-block;font-size:14px}pre{font-size:13px}}
+@media print{nav,header a{display:none}main{display:block}pre{white-space:pre-wrap;overflow-wrap:anywhere}section{border:0;padding:0}h2,h3{break-after:avoid}}
+</style>
+</head>
+<body>
+<header><div>
+<small>COPILOT MOBILE RELAY &nbsp; / &nbsp; WINDOWS + ANDROID</small>
+<h1>安装与配置指南</h1>
+<p>在 Windows 上运行 GitHub Copilot App，用 Android 浏览 Session、发送指令或新建 Session。两端通过同一个 Azure Blob container 收发加密消息，电脑无需公网 IP 或开放端口。</p>
+<a href="https://github.com/richarddzh/ghcp-mobile/releases/latest/download/relay.apk">下载 Android APK</a>
+<a href="https://github.com/richarddzh/ghcp-mobile/releases/latest">版本与校验文件</a>
+<a href="https://github.com/richarddzh/ghcp-mobile">源代码</a>
+</div></header>
+<main>
+<nav aria-label="安装目录">
+<a href="#prepare">01　准备环境</a>
+<a href="#host">02　桌面 Session</a>
+<a href="#azure">03　配置 Azure</a>
+<a href="#install">04　安装 extension</a>
+<a href="#phone">05　安装 APK 与配对</a>
+<a href="#check">06　验证连接</a>
+<a href="#manage">07　更新与停用</a>
+<a href="#help">08　故障排查</a>
+</nav>
+<article>
+<section id="prepare">
+<h2>01　准备环境</h2>
+<p>电脑端服务随专用 Session 运行。手机只需 Android 8.0 或更新版本，无需安装开发工具。准备一条可传输文件的 USB 线。</p>
+<ol>
+<li>安装 <a href="https://github.com/github/app#install">GitHub Copilot App</a>，登录有 Copilot 使用权限的 GitHub 账户。确认能在本地 Project 正常使用 Session，且组织允许加载 extension 和访问 Azure Storage。</li>
+<li>安装 <a href="https://git-scm.com/download/win">Git</a>、<a href="https://nodejs.org/en/download">Node.js 22 或更新的 LTS</a> 和 <a href="https://learn.microsoft.com/cli/azure/install-azure-cli-windows">Azure CLI</a>。安装后重新打开 PowerShell。</li>
+<li>准备可创建私有 Blob container 的 Azure 订阅。Storage 读取、写入和存储可能产生费用。</li>
+</ol>
+<p>在普通用户 PowerShell 中执行下列命令。后续命令沿用同一个窗口和仓库目录。</p>
+<pre><code>git --version
+node --version
+az version
+git clone https://github.com/richarddzh/ghcp-mobile.git
+Set-Location .\ghcp-mobile</code></pre>
+<p>已有本地副本时进入仓库根目录即可。也可以<a href="https://github.com/richarddzh/ghcp-mobile/archive/refs/heads/main.zip">下载 ZIP</a>，解压并进入含 <code>desktop</code> 目录的文件夹。</p>
+</section>
+<section id="host">
+<h2>02　创建桌面端专用 Session</h2>
+<p>在桌面 App 的普通本地 Project 中新建 Session，命名为 Relay，发一条普通消息让它启动。使用 Copy session link，取 <code>ghapp://sessions/</code> 后面的 UUID；也可以让该 Session 显示自己的 Session ID。不要使用 Project ID。</p>
+<pre><code>$sessionId = (Read-Host 'Relay Session UUID').Trim().ToLowerInvariant()
+if ($sessionId -notmatch '^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$') {
+    throw 'Invalid Session UUID'
+}
+$root = Join-Path $HOME ".copilot\session-state\$sessionId"
+if (!(Test-Path -LiteralPath $root)) { throw 'Session directory not found' }
+$extension = Join-Path $root 'extensions\mobile-relay'</code></pre>
+<p>安装器使用默认的 <code>%USERPROFILE%\.copilot\session-state</code>。只在选定的 Session 安装。这个 Session 在手机上只读，其他 Session 的可见范围取决于桌面权限。不要选择仅能看到部分 Session 的 coordinator。</p>
+</section>
+<section id="azure">
+<h2>03　配置 Azure Storage</h2>
+<ol>
+<li>在 <a href="https://portal.azure.com/">Azure Portal</a> 打开 Storage accounts，创建或选择公有云标准 StorageV2 account。使用标准 <code>blob.core.windows.net</code> endpoint，关闭 Hierarchical namespace，启用 HTTPS only，禁用 Blob 匿名访问。</li>
+<li>在 Networking 中确认电脑和手机所在网络都能访问 Blob endpoint。仅允许专用网络的 account 需要手机也能访问该网络。不要为此关闭组织的网络限制。</li>
+<li>在 Access Control (IAM) 中，确保当前登录用户有权限创建 container、访问 Blob 和取得 user delegation key。例如在该 Storage account 范围分配 <b>Storage Blob Data Contributor</b>。权限变更可能需要几分钟生效。</li>
+</ol>
+<p>登录后核对当前订阅。输入 account 名称，不带 URL。为每对设备使用独立、空的私有 container。若 <code>created</code> 为 <code>false</code>，先确认现有 container 是自己的专用空间。</p>
+<pre><code>az login
+az account show --query "{name:name,id:id}" -o table
+# 如需切换：az account set --subscription '订阅 ID'
+$account = (Read-Host 'Storage account name').Trim()
+$container = 'copilot-mobile'
+az storage container create --name $container --account-name $account --auth-mode login --public-access off
+if ($LASTEXITCODE) { throw 'Container creation failed' }</code></pre>
+<aside>不需要将 account key、GitHub token 或配对文件上传到 GitHub。GitHub Pages 只提供静态说明，不接收任何配置。</aside>
+</section>
+<section id="install">
+<h2>04　生成授权并安装电脑端 extension</h2>
+<p>以下命令创建两份有效期为 24 小时的 user delegation SAS。手机只读和创建（<code>rc</code>），电脑还可以写入和删除（<code>rcwd</code>）。不要把命令的敏感输出粘贴到聊天或 issue。</p>
+<pre><code>$expiry = [DateTime]::UtcNow.AddHours(24).ToString('yyyy-MM-ddTHH:mmZ')
+function New-RelaySas($permissions) {
+    $token = az storage container generate-sas --account-name $account --name $container --permissions $permissions --expiry $expiry --https-only --auth-mode login --as-user -o tsv
+    if ($LASTEXITCODE -or !$token) { throw 'SAS generation failed' }
+    "https://$account.blob.core.windows.net/$container`?$token"
+}
+try {
+    $env:RELAY_DESKTOP = New-RelaySas rcwd
+    $env:RELAY_PHONE = New-RelaySas rc
+    node .\desktop\install.mjs $sessionId
+    if ($LASTEXITCODE) { throw 'Installation failed' }
+} finally {
+    Remove-Item Env:RELAY_DESKTOP, Env:RELAY_PHONE -ErrorAction SilentlyContinue
+}</code></pre>
+<p>成功后终端显示 <code>pairing.json</code> 的路径。电脑端代码和 <code>config.json</code> 位于 <code>$root\extensions\mobile-relay</code>。限制其他用户读取此目录，不要删除正在使用的 config.json。</p>
+<h3>启动服务</h3>
+<p>切回第 02 步创建的 Relay Session，发送下面这句话。按桌面提示确认所需权限。</p>
+<pre><code>请执行 extensions_reload，然后使用 extensions_manage 的 inspect 操作检查 mobile-relay 是否 running。不要输出配置文件内容。</code></pre>
+<p>看到 <code>running</code> 后保持 App 和这个 Session 的 runtime 运行。关闭 App、归档宿主、电脑休眠都会中断轮询。重新启动后打开同一个 Session，必要时再次执行上面的操作。</p>
+</section>
+<section id="phone">
+<h2>05　安装 APK 与配对</h2>
+<ol>
+<li>打开 <a href="https://github.com/richarddzh/ghcp-mobile/releases/latest">GitHub 最新 Release</a>，从同一版本的 Assets 下载 <code>relay.apk</code> 和 <code>relay.apk.sha256</code>。可在 Windows 下载目录中运行下面的校验命令。</li>
+<li>用 USB 将 APK 和第 04 步生成的 <code>pairing.json</code> 复制到手机。打开 APK，按 Android 提示允许当前文件管理器安装此应用，安装完成后可关闭该权限。以前安装过本地 debug 包时，需先卸载并重新配对。</li>
+<li>打开 Copilot Relay，点击「配对」，从系统文件选择器选中 <code>pairing.json</code>。列表会自动刷新。手机使用 Android Keystore 保护本地配置。</li>
+<li>配对成功后，删除手机和电脑上的明文 <code>pairing.json</code> 及临时副本。电脑的 <code>config.json</code> 留在 extension 目录。</li>
+</ol>
+<pre><code>$apk = Join-Path $HOME 'Downloads\relay.apk'
+$expected = ((Get-Content "$apk.sha256" -Raw) -split '\s+')[0]
+if ((Get-FileHash $apk -Algorithm SHA256).Hash -ne $expected) {
+    throw 'APK checksum mismatch'
+}
+'APK SHA-256 OK'</code></pre>
+<p>使用 Android SDK 的 <code>apksigner verify --print-certs relay.apk</code> 可额外核对 Release 签名证书 SHA-256：</p>
+<code>587CDA8E0574EBD0F6F3FA918336B4054AEED0531F62A0608E496EEBABE837F3</code>
+</section>
+<section id="check">
+<h2>06　验证连接</h2>
+<ol>
+<li>手机切换到蜂窝网络，点击「刷新」。对照桌面可见的 Session，确认 Relay 宿主标为只读。</li>
+<li>选择另一个测试 Session，发送「只回复 OK，不修改文件」。手机应收到桌面回执。到桌面检查目标 Session 是否只收到一次指令。</li>
+<li>点击「新建 Session」，选择测试 Project，输入首条指令。收到回执后刷新列表，确认新 Session 和首条 prompt 正确。</li>
+</ol>
+<p>手机展示操作回执，模型的后续回答和审批仍在桌面查看。已有 Session 保留原有权限，新建 Session 使用 interactive 模式。只向你信任的 Project 发送任务。</p>
+</section>
+<section id="manage">
+<h2>07　续期、更新和停用</h2>
+<p><b>授权续期：</b>示例 SAS 在 24 小时后失效。先让当前请求完成，退出桌面 App。若重新打开了 PowerShell，请先进入仓库目录，重新执行第 02 步设置变量，然后执行以下命令，确认目录只包含本项目安装的文件。</p>
+<pre><code>Get-ChildItem -LiteralPath $extension
+# 核对路径后，仅移除本项目安装的文件
+Remove-Item -LiteralPath "$extension\extension.mjs", "$extension\relay.mjs", "$extension\config.json"
+Remove-Item -LiteralPath $extension
+if (Test-Path -LiteralPath "$root\pairing.json") {
+    Remove-Item -LiteralPath "$root\pairing.json"
+}</code></pre>
+<p>重新执行第 03、04 步，使用原本的专用 container 或新建空 container。重新打开桌面 App 和原宿主 Session，加载 extension，再用新的配对文件执行第 05 步。安装器不会覆盖旧目录。</p>
+<p><b>版本更新：</b>手机从 Releases 下载新版签名 APK 覆盖安装。电脑端可先在仓库根目录执行 <code>git pull --ff-only</code>，再按续期步骤重装。电脑端默认约每 3 秒轮询，每天约 28,800 次空闲读取。可在 Storage account 的 Lifecycle management 设置规则，清理 <code>copilot-mobile/replies/</code> 下超过 1 天的 Block Blob，保留去重记录至少覆盖请求有效期。</p>
+<p><b>停用或遗失设备：</b>立即停止 extension，按上面步骤卸载，清除手机应用数据。配对文件持有者可以发送指令。需要立即撤销权限时联系管理员撤销 user delegation keys，这会影响同一个 account 的其他相关 SAS。重新启用前更换 container 和配对 key。</p>
+</section>
+<section id="help">
+<h2>08　故障排查</h2>
+<dl>
+<dt>提示 Session directory not found 或 ENOENT</dt>
+<dd>确认使用与 App 相同的 Windows 用户，已在本地 Session 发过消息，复制的是 Session UUID。检查默认目录和当前仓库路径。</dd>
+<dt>提示 EEXIST</dt>
+<dd>已有安装目录或配对文件。先确认服务是否已在运行。需要重装时按第 07 步操作，不要删除整个 Session 目录。</dd>
+<dt>Storage HTTP 403 或 SAS 生成失败</dt>
+<dd>检查订阅、IAM、SAS 有效期、系统时间和 Storage 网络策略。确认电脑与手机访问同一个 container，且 account 使用标准 Blob endpoint。</dd>
+<dt>一直超时或 inbox 被占用</dt>
+<dd>确认专用 Session 仍在运行，检查 extension 日志、网络和两端时钟。手机约每 1.5 秒检查一次回执，最多 30 次。超时不会撤销请求，电脑仍可能在 5 分钟内执行。先在桌面核对，避免重复提交。过期请求在服务恢复后清除。</dd>
+<dt>列表不全、操作未确认</dt>
+<dd>检查宿主可见范围、Project 信任状态、桌面审批和组织策略。App 更新后实验性 tool 接口可能变化。记录版本及错误类型，不要公开日志中的 URL、SAS、路径或 prompt。</dd>
+<dt>手机提示安装包冲突</dt>
+<dd>确认 Android 版本和 APK 签名，避免降级。若已安装不同签名版本，先准备好重新配对，再卸载旧版本。</dd>
+</dl>
+</section>
+</article>
+</main>
+<footer><a href="report.html">首版实现报告</a> · <a href="https://github.com/richarddzh/ghcp-mobile/blob/main/docs/design.md">技术设计</a> · <a href="https://github.com/richarddzh/ghcp-mobile/actions/workflows/android-release.yml">自动构建记录</a></footer>
+</body>
+</html>

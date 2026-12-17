@@ -1,6 +1,6 @@
 # Copilot Mobile Relay
 
-[中文实现报告（HTML，下载后打开）](docs/report.html) · [设计文档](docs/design.md) · [部署步骤](#1-准备桌面-app-和-storage)
+[中文安装与配置指南](https://richarddzh.github.io/ghcp-mobile/) · [下载最新版 APK](https://github.com/richarddzh/ghcp-mobile/releases/latest/download/relay.apk) · [中文实现报告](docs/report.html) · [设计文档](docs/design.md)
 
 用 Android 浏览 GitHub Copilot App 中的 Session 和 Chat，选择已有 Session 发送指令，或选择已配置的 Project 新建 Session 并发送首条指令。手机和电脑分别通过 HTTPS 访问同一个私有 Azure Blob container。电脑可以在 NAT 后，不需要公网 IP、端口转发或入站服务。
 
@@ -41,6 +41,8 @@ try {
 
 ## 2. 构建和配对 Android
 
+通常直接从 [Releases](https://github.com/richarddzh/ghcp-mobile/releases/latest) 下载 `relay.apk` 和 `relay.apk.sha256` 即可。发布版可覆盖升级；本地 debug 包签名不同，切换到发布版前需卸载并重新配对。
+
 Android 8.0+，无需第三方库。Windows 上安装 JDK 17 和 Android SDK Platform 35、Build Tools 35.0.0、Platform Tools，设置 `JAVA_HOME` 和 `ANDROID_HOME`。在 PowerShell 中运行：
 
 ```powershell
@@ -78,6 +80,8 @@ sequenceDiagram
 - 停用时移走或删除专用 Session 的 `extensions\mobile-relay` 目录并 reload，清除手机应用数据。续期时停止旧服务、删除残留配对文件、重新运行安装器并配对。设备遗失时立即停用，撤销相关 delegation keys（会影响同一 account 其他 user delegation SAS），更换 container 和配对 key。仅删除手机文件无法撤销已泄露的 SAS。
 
 ## 开发验证
+
+`main` 上 `android/` 或 `.github/workflows/android-release.yml` 变更会触发 [Android release](https://github.com/richarddzh/ghcp-mobile/actions/workflows/android-release.yml)，也可在 Actions 中选择 `main` 手动运行。通过测试和 APK 签名校验后，发布 `v0.1.<run_number>` 及 SHA-256 校验文件。签名使用 Actions secrets `ANDROID_KEYSTORE_BASE64`（单个私钥的 PKCS12，Base64 编码）和 `ANDROID_STORE_PASSWORD`。缺失时构建失败，不会使用 debug 签名。保持同一签名和递增的版本号才能覆盖升级。Pages 从 `main` 的 `/docs` 发布。
 
 JDK 17 的 `java`、`javac` 在 PATH 中时，运行 `node --test tests\relay.test.mjs`。测试用内存 Blob 和模拟 App 覆盖调用参数、并发去重、过期和篡改，使用真实 Java 与 Node 加解密互通。`android\build.ps1` 会校验 APK 签名。实际部署还需用自己的 Storage 和手机按上面的流程联调。App 更新后若返回格式或 tool 可用性改变，先检查 `desktop\relay.mjs` 的 `call`、`list` 和 `dispatch`。
 

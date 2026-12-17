@@ -1,5 +1,7 @@
 # Copilot Mobile Relay
 
+[中文实现报告（HTML，下载后打开）](docs/report.html) · [设计文档](docs/design.md) · [部署步骤](#1-准备桌面-app-和-storage)
+
 用 Android 浏览 GitHub Copilot App 中的 Session 和 Chat，选择已有 Session 发送指令，或选择已配置的 Project 新建 Session 并发送首条指令。手机和电脑分别通过 HTTPS 访问同一个私有 Azure Blob container。电脑可以在 NAT 后，不需要公网 IP、端口转发或入站服务。
 
 电脑端服务是一个只安装在指定 Session 的 **Copilot extension**。保持这个专用 Session 的 runtime 运行；退出 App、电脑休眠或 runtime 被回收时，服务会停止。这个 Session 在手机上只读，因为 App 不允许向自身发送消息。其余目标受桌面权限、信任和审批限制。手机显示 App 的操作回执，暂不提供对话历史、模型后续回答或远程审批。

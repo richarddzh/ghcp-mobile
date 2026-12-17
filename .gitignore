@@ -1,0 +1,6 @@
+android/build/
+*.keystore
+*.apk
+*.sas
+pairing.json
+config.json

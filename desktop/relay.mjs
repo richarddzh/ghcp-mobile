@@ -1,0 +1,111 @@
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const inbox = 'inbox';
+
+export function seal(key, path, value) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(`relay-v1:${path}`));
+  return Buffer.concat([iv, cipher.update(JSON.stringify(value)), cipher.final(), cipher.getAuthTag()]);
+}
+
+export function open(key, path, bytes) {
+  const cipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
+  cipher.setAAD(Buffer.from(`relay-v1:${path}`));
+  cipher.setAuthTag(bytes.subarray(-16));
+  return JSON.parse(Buffer.concat([cipher.update(bytes.subarray(12, -16)), cipher.final()]).toString());
+}
+
+export function storage(url, request = fetch) {
+  if (!/^https:\/\/[a-z0-9]{3,24}\.blob\.core\.windows\.net\/[a-z0-9-]{3,63}\?/.test(url)
+      || url.includes('#')) throw Error('Invalid container SAS');
+  const endpoint = new URL(url);
+  if (!endpoint.searchParams.get('sig')) throw Error('Missing SAS signature');
+  return async (method, path, body, conditions = {}) => {
+    const target = new URL(endpoint);
+    target.pathname += '/' + path;
+    const headers = { 'x-ms-version': '2023-11-03', ...conditions };
+    if (method === 'PUT') headers['x-ms-blob-type'] = 'BlockBlob';
+    if (method === 'GET') headers.Range = 'bytes=0-65536';
+    const res = await request(target, { method, headers, body, redirect: 'error', signal: AbortSignal.timeout(15000) });
+    if (method === 'GET' && res.status === 404 && res.headers.get('x-ms-error-code') === 'BlobNotFound') return null;
+    if (res.status === 412 || (res.status === 409 && res.headers.get('x-ms-error-code') === 'BlobAlreadyExists')) {
+      await res.body?.cancel();
+      return null;
+    }
+    if (!res.ok) throw Error(`Storage ${method}: HTTP ${res.status}`);
+    return { etag: res.headers.get('etag'), data: Buffer.from(await res.arrayBuffer()) };
+  };
+}
+
+async function call(session, name, args = {}) {
+  const result = await session.rpc.tools.execute({ name, arguments: args });
+  if (typeof result === 'string') return result;
+  if (result.resultType !== 'success') throw Error(`App rejected ${name}`);
+  return result.textResultForLlm;
+}
+
+async function list(session, name) {
+  const text = await call(session, name);
+  if (/^Found 0 /.test(text)) return [];
+  const rows = JSON.parse(text.slice(text.indexOf('[')));
+  if (!Array.isArray(rows) || rows.some(row => !row.id)) throw Error('Unexpected App response');
+  return rows;
+}
+
+export async function dispatch(session, { op, target, prompt }) {
+  if (op === 'list') {
+    const sessions = await list(session, 'list_sessions_and_chats');
+    const projects = await list(session, 'list_repositories');
+    return {
+      sessions: sessions.map(({ id, name, project_name, type }) =>
+        ({ id, name: name || id, group: project_name || type, host: id === session.sessionId })),
+      projects: projects.map(({ id, name }) => ({ id, name: name || id }))
+    };
+  }
+  if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000 || typeof target !== 'string')
+    throw Error('Invalid prompt or target');
+  if (op === 'send' && target !== session.sessionId &&
+      (await list(session, 'list_sessions_and_chats')).some(row => row.id === target)) {
+    return { receipt: await call(session, 'send_session_message', { session_id: target, message: prompt }) };
+  }
+  if (op === 'create' && (await list(session, 'list_repositories')).some(row => row.id === target)) {
+    return { receipt: await call(session, 'create_session', {
+      project_id: target, kickoff: { prompt, mode: 'interactive' }, coordinate_with_creator: false
+    }) };
+  }
+  throw Error('Unsupported operation or target');
+}
+
+export async function poll(blob, key, session, now = Date.now) {
+  const item = await blob('GET', inbox);
+  if (!item) return;
+  if (!item.etag) throw Error('Missing inbox ETag');
+  const remove = () => blob('DELETE', inbox, undefined, { 'If-Match': item.etag });
+  let cmd;
+  try {
+    cmd = open(key, inbox, item.data);
+    if (typeof cmd.id !== 'string' || !uuid.test(cmd.id) || !Number.isSafeInteger(cmd.time)
+        || Math.abs(now() - cmd.time) > 300000) throw Error('Invalid or expired');
+  } catch {
+    await remove();
+    throw Error('Discarded invalid or expired envelope; verify pairing and clocks');
+  }
+  const path = `replies/${cmd.id}`;
+  const encode = value => seal(key, path, value);
+  // Claim before calling the App. Never replay an ambiguous mutation after a crash.
+  const claim = await blob('PUT', path, encode({ status: 'pending' }), { 'If-None-Match': '*' });
+  if (!claim) return remove();
+  if (!claim.etag) throw Error('Missing claim ETag');
+  let reply;
+  try {
+    reply = encode({ status: 'ok', ...await dispatch(session, cmd) });
+    if (reply.length > 4194304) throw Error('Result too large');
+  } catch (error) {
+    console.error('App dispatch failed:', error.name);
+    reply = encode({ status: 'error', message: 'App operation failed or unconfirmed. Check desktop before retrying.' });
+  }
+  if (!await blob('PUT', path, reply, { 'If-Match': claim.etag })) throw Error('Reply conflict');
+  await remove();
+}

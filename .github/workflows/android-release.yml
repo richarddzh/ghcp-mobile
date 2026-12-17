@@ -1,0 +1,59 @@
+name: Android release
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Prepare Android SDK
+        run: |
+          & "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" "platforms;android-35" "build-tools;35.0.0"
+      - name: Test relay and Android encryption
+        run: node --test tests\relay.test.mjs
+      - name: Build and verify signed APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          $key = Join-Path $env:RUNNER_TEMP 'release.p12'
+          try {
+            if (!$env:ANDROID_KEYSTORE_BASE64 -or !$env:ANDROID_STORE_PASSWORD) { throw 'Missing Android signing secrets' }
+            [IO.File]::WriteAllBytes($key, [Convert]::FromBase64String($env:ANDROID_KEYSTORE_BASE64))
+            .\android\build.ps1 -ReleaseKey $key -BuildNumber $env:GITHUB_RUN_NUMBER
+          } finally {
+            Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
+          }
+      - name: Publish APK and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v0.1.$env:GITHUB_RUN_NUMBER"
+          $apk = 'android\build\relay.apk'
+          $hash = (Get-FileHash $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  relay.apk" | Set-Content "$apk.sha256" -Encoding ascii
+          gh release create $tag $apk "$apk.sha256" --target $env:GITHUB_SHA --title "Copilot Relay $tag" --notes "Android 8.0+ · [中文安装指南](https://richarddzh.github.io/ghcp-mobile/)"

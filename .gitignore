@@ -1,5 +1,7 @@
 android/build/
 *.keystore
+*.p12
+*.jks
 *.apk
 *.sas
 pairing.json

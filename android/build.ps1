@@ -1,6 +1,8 @@
 param(
     $Platform = "$env:ANDROID_HOME\platforms\android-35\android.jar",
-    $Tools = "$env:ANDROID_HOME\build-tools\35.0.0"
+    $Tools = "$env:ANDROID_HOME\build-tools\35.0.0",
+    [string]$ReleaseKey,
+    [int]$BuildNumber
 )
 $ErrorActionPreference = 'Stop'
 function Run($exe) {
@@ -16,14 +18,34 @@ try {
     Run javac -encoding UTF-8 --release 8 -cp $Platform -d $classes src\MainActivity.java src\Relay.java src\Envelope.java
     Run jar cf build\app.jar -C $classes .
     Run "$Tools\d8.bat" --min-api 26 --lib $Platform --output build build\app.jar
-    Run "$Tools\aapt.exe" package -f -M AndroidManifest.xml -I $Platform -F build\raw.apk
+    $manifest = 'AndroidManifest.xml'
+    if ($ReleaseKey) {
+        if ($BuildNumber -lt 1 -or !$env:ANDROID_STORE_PASSWORD) { throw 'Missing release number or signing password' }
+        $ReleaseKey = (Resolve-Path $ReleaseKey).Path
+        [xml]$xml = Get-Content $manifest -Raw
+        $xml.manifest.versionCode = [string]($BuildNumber + 1)
+        $xml.manifest.versionName = "0.1.$BuildNumber"
+        $manifest = 'build\AndroidManifest.xml'
+        $xml.Save((Join-Path $PSScriptRoot $manifest))
+    }
+    Run "$Tools\aapt.exe" package -f -M $manifest -I $Platform -F build\raw.apk
     Set-Location build
     Run "$Tools\aapt.exe" add raw.apk classes.dex
     Run "$Tools\zipalign.exe" -f 4 raw.apk aligned.apk
-    if (!(Test-Path debug.keystore)) {
-        Run keytool -genkeypair -keystore debug.keystore -alias debug -keyalg RSA -validity 3650 -storepass android -keypass android -dname 'CN=Android Debug'
+    if ($ReleaseKey) {
+        Run "$Tools\apksigner.bat" sign --ks $ReleaseKey --ks-type PKCS12 --ks-pass env:ANDROID_STORE_PASSWORD --out relay.apk aligned.apk
+    } else {
+        if (!(Test-Path debug.keystore)) {
+            Run keytool -genkeypair -keystore debug.keystore -alias debug -keyalg RSA -validity 3650 -storepass android -keypass android -dname 'CN=Android Debug'
+        }
+        Run "$Tools\apksigner.bat" sign --ks debug.keystore --ks-pass pass:android --out relay.apk aligned.apk
     }
-    Run "$Tools\apksigner.bat" sign --ks debug.keystore --ks-pass pass:android --out relay.apk aligned.apk
-    Run "$Tools\apksigner.bat" verify relay.apk
+    Run "$Tools\apksigner.bat" verify --print-certs relay.apk
+    if ($ReleaseKey) {
+        $package = & "$Tools\aapt.exe" dump badging relay.apk
+        if ($LASTEXITCODE -or !$package[0].Contains("versionCode='$($BuildNumber + 1)' versionName='0.1.$BuildNumber'")) {
+            throw 'Unexpected APK version'
+        }
+    }
     Write-Output (Resolve-Path relay.apk).Path
 } finally { Pop-Location }

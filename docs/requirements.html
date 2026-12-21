@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>功能与 UI 需求 · Copilot Mobile Relay · v0.1.7</title>
+<style>
+body{max-width:50rem;margin:auto;padding:1.25rem;font:16px/1.75 system-ui,sans-serif;color:#202f43;overflow-wrap:anywhere}
+nav,footer{display:flex;flex-wrap:wrap;gap:.4rem 1rem}
+a{color:#125f99;text-underline-offset:4px}
+h1,h2{line-height:1.35}h1{font-size:1.7rem}h2{font-size:1.22rem;margin-top:2rem;border-top:1px solid #d6dfe8;padding-top:1rem}
+dt{font-weight:650;color:#086556;margin-top:1rem}dd{margin:0}
+aside{background:#f1f6fa;padding:.8rem 1rem;border-left:3px solid #25669a}
+li{margin:.6rem 0}ol{padding-left:1.5rem}
+</style>
+</head>
+<body>
+<header>
+<nav><a href="index.html">安装指南</a><a href="report.html">实现报告</a><a href="https://github.com/richarddzh/ghcp-mobile/blob/main/docs/design.md">技术设计</a></nav>
+<h1>功能与 UI 需求</h1>
+<p>Copilot Mobile Relay · 需求基线 v0.1.7 · Android 客户端与 Windows 电脑服务</p>
+<p>用户在电脑上的 GitHub Copilot App 中开始工作，离开电脑后，用手机找到同一条对话，查看进展、打开生成的文件、追加指令或开始新任务。电脑可以在 NAT 后面，手机可以使用蜂窝网络。</p>
+<aside>以下编号用于跟踪需求和验收。版本号标明整理需求时对应的版本。实际支持范围见<a href="#limits">当前边界</a>，验收清单不代表已完成真机验证。</aside>
+<p>Project 指桌面 App 中的项目。Session 指一条有独立上下文的对话。runtime 指在电脑上运行这条对话、调用工具的程序。手机用户只需选择电脑、Project 和 Session。</p>
+<nav><a href="#connection">连接</a><a href="#sessions">对话</a><a href="#data">同步与文件</a><a href="#ui">界面</a><a href="#delivery">交付</a><a href="#acceptance">验收</a></nav>
+</header>
+<main>
+<h2 id="connection">连接与配对</h2>
+<dl>
+<dt>F01 · 只通过 Azure Storage 中转</dt>
+<dd>手机和电脑分别主动访问同一 Azure Storage Account。指令、回执、对话、文件和状态都经 Storage 传递。手机无需直连电脑；电脑无需公网 IP、开放入站端口或配置端口转发。</dd>
+<dt>F02 · 简化电脑端安装</dt>
+<dd>首次配置以 Storage Account 的 Azure Resource ID 为主要输入。一个入口完成资源定位、授权引导、安装和启动，不要求用户拼接脚本或手工构造 URL。两端各自登录 Azure，不使用 SAS。需要选择租户、完成 MFA 或补充权限时给出明确提示。</dd>
+<dt>F03 · 每台电脑只配对一次</dt>
+<dd>电脑端可用命令行生成二维码。手机从设置扫码、核对电脑并完成登录。配对成功后立即保存，首次目录加载超时也要显示已配对。重启客户端后保留配置。电脑日常只需启动一个服务，已有和新开的 Session 自动接入，无需逐个连接。</dd>
+<dt>F04 · 一部手机管理多台电脑</dt>
+<dd>可添加、切换、重新登录和移除电脑。新增电脑不覆盖已有配置。各电脑的授权、缓存、选中目标和连接状态相互隔离。同名 Project 或 Session 也不能混用数据或误发指令。</dd>
+<dt>F05 · 判断电脑能否响应</dt>
+<dd>区分尚无状态、手机无法访问 Storage、电脑心跳过期、服务在线但 Copilot 未接入、已接入和实际检测成功或失败。用户能主动检查响应，无需发聊天消息或刷新历史。仅写入 Storage、看到缓存或读到心跳，都不足以确认 Copilot 已响应。</dd>
+</dl>
+<h2 id="sessions">Project、Session 与远程操作</h2>
+<dl>
+<dt>F06 · 浏览桌面目录</dt>
+<dd>列出所选电脑上当前用户在桌面 App 中有权看到的所有 Session。按 Project 分组，保留父子层级。缺少父节点时仍可找到子项。目录只含导航所需信息。</dd>
+<dt>F07 · 阅读对话</dt>
+<dd>点开 Session 可按时间顺序阅读用户和 Copilot 的消息，查看最新回答。客户端渲染 Markdown，保留段落、标题、列表、引用、代码块、换行和可操作的链接。</dd>
+<dt>F08 · 继续已有任务</dt>
+<dd>即使电脑只打开一个正在工作的 Autopilot Session，手机也能向它追加指令，不要求另开对话转发。空闲时继续下一轮。默认保留上下文、mode 和权限。无法发送时说明原因。区分已提交、已收到回执、执行结果未确认和模型回复，避免重复发送。</dd>
+<dt>F09 · 新建 Session</dt>
+<dd>在选定 Project 下输入首条 prompt 并新建 Session。用户能确认目标 Project，随后从目录找到新对话。新建不得把消息送到之前打开的 Session。</dd>
+<dt>F10 · 选择运行参数</dt>
+<dd>新建和已有 Session 均提供 model、reasoning 级别和 mode 选择。支持 autopilot、plan、interactive。按实际可用模型、推理能力和策略展示选项。不能修改或未生效时明确提示；普通发送不隐式切换设置。</dd>
+</dl>
+<h2 id="data">按需同步、缓存与文件</h2>
+<dl>
+<dt>F11 · 先读最新消息</dt>
+<dd>浏览目录不上传所有对话。首次打开某个 Session 只同步最近一页，向上滚到顶部才加载更早一页。插入历史消息时保持阅读位置，分页交界处不重复、不漏消息。</dd>
+<dt>F12 · 两端减少重复传输</dt>
+<dd>已同步到 Storage 且内容未变的消息和文件复用原数据。手机持久缓存已加载的目录、消息页、选项和文件。返回、切换 Session 或重启时优先读缓存，命中后不自动重新拉取正文。允许手动刷新当前内容，获取新增或变化部分。状态检测独立于内容同步。</dd>
+<dt>F13 · 打开电脑本地文件</dt>
+<dd>点击 Copilot 回复中的本地文件链接，电脑按需将允许访问的文件通过 Storage 中转，手机内预览文本、图片和网页。无需手机访问电脑路径。文件缺失、超限、格式不支持或无权限时给出提示，保留原对话。</dd>
+</dl>
+<h2 id="ui">移动端界面与交互</h2>
+<dl>
+<dt>UI01 · 手机竖屏和窄窗口</dt>
+<dd>电脑列表 → Project 列表 → Session 列表 → 对话。每屏聚焦一级内容，返回上一级时保留所选电脑和 Project。Session 列表用缩进和展开状态表示父子关系。</dd>
+<dt>UI02 · Pad、横屏与展开的折叠屏</dt>
+<dd>按可用宽度调整布局。宽屏左栏显示可展开的电脑、Project 和 Session 层级，标出当前选项；右栏显示打开的对话，底部固定输入区。旋转、折叠和展开时保留当前对话及未发送内容。</dd>
+<dt>UI03 · 聊天气泡和输入区</dt>
+<dd>用左右位置和气泡样式区分用户与 Copilot。长消息和 Markdown 在气泡内可读。消息区独立滚动，输入框、参数入口和发送图标固定在底部，软键盘弹出后仍能看到并操作输入区。</dd>
+<dt>UI04 · 标题与视觉层级</dt>
+<dd>顶部用紧凑标题标识当前电脑、Project 或 Session。避免每页重复大号应用名、静态说明和无关操作。正文优先，导航、当前选择、状态和次要说明在视觉上有区别。</dd>
+<dt>UI05 · 按页面提供操作</dt>
+<dd>设置集中管理电脑、扫码配对和重新登录；空列表可引导进入设置。Project 下提供新建入口。仅对话或新建界面提供输入和发送。返回、设置、新建、刷新、参数和发送优先用易辨识的图标，保留辅助功能说明和足够的点击区域。</dd>
+<dt>UI06 · 状态与反馈</dt>
+<dd>电脑列表和当前对话用小型状态标记，点按可读文字说明并检测响应。加载、空列表、不可用、超时和登录失败分别提示，给出可采取的操作。查看缓存不应被连接检测阻塞。</dd>
+<dt>UI07 · 刷新期间保持可操作</dt>
+<dd>刷新时保留已显示的内容，不用全屏等待框或全局锁阻止交互。网络请求、缓存读写和新消息的 Markdown 解析在后台执行。等待期间仍能滚动、输入、返回、切换电脑或 Session。离开页面后，旧请求的结果和错误不能覆盖新页面。刷新失败保留草稿和已有内容。</dd>
+</dl>
+<h2 id="delivery">交付与版本</h2>
+<dl>
+<dt>D01 · 仓库与发布</dt>
+<dd>Windows 服务、Android 客户端和文档统一维护在 richarddzh/ghcp-mobile 的 main 分支。通过 GitHub Actions 自动构建、签名并发布 GitHub Release，安装包名为 <code>ghcp-mobile-relay.apk</code>，提供 SHA-256 校验文件。</dd>
+<dt>D02 · 中文文档</dt>
+<dd>仓库保留需求文档、技术设计和 HTML 设计实现报告。GitHub Pages 标注适用版本，提供对应下载链接及完整的电脑安装、Azure 配置、启动、扫码、验证、升级、停用和故障排查步骤。</dd>
+</dl>
+<h2 id="limits">v0.1.7 当前边界</h2>
+<ul>
+<li>目录受桌面 App 接口可见范围限制。历史读取依赖电脑上的本地记录，云端或远程 Session 可能只能列出。已有 Session 修改参数需要目标 runtime 接入。审批保留在桌面。</li>
+<li>当前以 720 dp 可用宽度切换双栏；历史每页最多 12 条；手机加密缓存合计 32 MiB，可被清理。缓存命中时，查看电脑上的新回复需刷新。</li>
+<li>预览限助手消息链接指向的受允许目录内普通文件，单文件最多 3 MiB。支持 UTF-8 文本、PNG、JPEG、GIF、WebP 和静态 HTML。网页禁用脚本、外网和本地资源访问。</li>
+<li>每台电脑的请求通道一次容纳一个请求。主动检测与正常请求共用通道，不覆盖待处理指令。检测成功只确认当次 App 调用，不能保证每个 Session 均可操作。</li>
+</ul>
+<h2 id="acceptance">关键验收场景</h2>
+<ol>
+<li><b>首次使用（F01–F04、UI05）：</b>电脑无公网 IP，手机使用蜂窝网络。扫码登录后让首次目录请求超时，重开仍能看到电脑。恢复服务后刷新，已有及新开 Session 均无需扫码。</li>
+<li><b>跨设备导航（F04、F06、UI01–UI04）：</b>配对两台有同名 Project 的电脑，打开其中一个子 Session，输入草稿后展开折叠屏再收起。核对选中项、草稿、气泡和键盘位置，切换电脑后核对内容隔离。</li>
+<li><b>单 Session 续接（F07–F10）：</b>只运行一个本地 Autopilot Session，手机阅读 Markdown 并追加指令。桌面只收到一次，模式不变。再主动修改参数，最后在另一个 Project 新建 Session，核对首条消息和实际参数。</li>
+<li><b>缓存与预览（F11–F13）：</b>打开超过两页的对话，观察 Storage 请求。向上滚动前不读旧页；打开三类文件后断网重开，已缓存内容仍可读。恢复网络后刷新，未变的正文和文件不重复上传。</li>
+<li><b>状态辨认（F05、UI06）：</b>分别停止电脑服务、仅退出 Copilot、断开手机网络，再恢复并主动检测。核对各状态文案，确认对话未新增消息、未触发历史刷新。</li>
+<li><b>慢网刷新（UI07）：</b>延迟返回目录和对话请求。在等待期间滚动、编辑草稿、返回并打开另一个已缓存的 Session。核对操作即时生效，旧结果晚到或失败都不改变新对话，返回后草稿仍在。宽屏刷新左栏时右侧输入焦点不变。</li>
+<li><b>版本一致性（D01–D02）：</b>从 Pages 进入对应 Release，核对版本号、APK 名称和校验值，并按指南从空配置完成安装。</li>
+</ol>
+</main>
+<footer><a href="index.html">返回安装指南</a><a href="#connection">返回功能需求</a></footer>
+</body>
+</html>

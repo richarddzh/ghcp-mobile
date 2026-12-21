@@ -3,8 +3,8 @@ import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { storage, poll, seal } from './relay.mjs';
-import { historyPage, publishPage } from './history.mjs';
+import { storage, poll, seal, heartbeat } from './relay.mjs';
+import { historyPage, publishPage, publishPreview } from './history.mjs';
 import { pipeName, serve } from './bridge.mjs';
 import { AzureCliCredential } from '@azure/identity';
 
@@ -86,8 +86,9 @@ async function main() {
   const bridge = await serve(pipeName(ipc), ipc);
   const execute = async cmd => {
     const result = await bridge.execute(cmd);
-    if (cmd.op !== 'history') return result;
+    if (cmd.op !== 'history' && cmd.op !== 'preview') return result;
     if (!result.visible) return { unavailable: 'target' };
+    if (cmd.op === 'preview') return publishPreview(blob, bytes, seal, cmd);
     let page;
     try { page = await historyPage(cmd.target, cmd.before); }
     catch (error) {
@@ -97,6 +98,7 @@ async function main() {
     return publishPage(blob, bytes, seal, cmd.target, page, cmd.cached);
   };
   console.log('Relay started:', machine, '- Ctrl+C to stop');
+  const report = heartbeat(blob, bytes);
   let delay = 3000;
   let count = -1;
   for (;;) {
@@ -106,6 +108,7 @@ async function main() {
     }
     try {
       if (count) await poll(blob, bytes, execute);
+      await report(bridge.size > 0);
       delay = 3000;
     } catch (error) {
       console.error(/^Storage |^Discarded /.test(error.message) ? error.message : `Relay failed: ${error.name}`);

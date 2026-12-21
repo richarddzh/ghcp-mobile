@@ -86,11 +86,15 @@ final class AzureLogin {
     }
 
     void persist(Store store) throws Exception {
-        store.save(refresh);
+        persist(store, store);
+    }
+
+    void persist(Store initial, Store store) throws Exception {
+        initial.save(refresh);
         this.store = store;
     }
 
-    String bearer() throws Exception {
+    synchronized String bearer() throws Exception {
         if (access == null || System.currentTimeMillis() >= expires) {
             if (refresh == null || refresh.isEmpty()) throw new Relay.Notice("请重新登录 Azure。");
             exchange(form("grant_type", "refresh_token", "refresh_token", refresh));
@@ -98,7 +102,7 @@ final class AzureLogin {
         return "Bearer " + access;
     }
 
-    void invalidate() { access = null; }
+    synchronized void invalidate() { access = null; }
 
     private void exchange(String grant) throws Exception {
         byte[] body = (form("client_id", client, "scope", SCOPE) + "&" + grant).getBytes(StandardCharsets.UTF_8);

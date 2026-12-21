@@ -1,6 +1,6 @@
 # Copilot Mobile Relay
 
-[中文安装与配置指南](https://richarddzh.github.io/ghcp-mobile/) · [下载最新版 APK](https://github.com/richarddzh/ghcp-mobile/releases/latest/download/ghcp-mobile-relay.apk) · [中文实现报告](docs/report.html) · [设计文档](docs/design.md)
+[中文安装与配置指南](https://richarddzh.github.io/ghcp-mobile/) · [下载最新版 APK](https://github.com/richarddzh/ghcp-mobile/releases/latest/download/ghcp-mobile-relay.apk) · [功能与 UI 需求](https://richarddzh.github.io/ghcp-mobile/requirements.html) · [中文实现报告](docs/report.html) · [设计文档](docs/design.md)
 
 用 Android 浏览 GitHub Copilot App 中的 Session 和 Chat，选择已有 Session 发送指令，或选择已配置的 Project 新建 Session 并发送首条指令。手机和电脑分别通过 HTTPS 访问同一个私有 Azure Blob container。电脑可以在 NAT 后，不需要公网 IP、端口转发或入站服务。
 
@@ -20,7 +20,7 @@
 .\setup.ps1
 ```
 
-脚本会按需启动 Azure 登录。按 Enter 确认创建单租户 Android 应用注册，或粘贴管理员提供的 Client ID。脚本会创建私有 container，安装用户级 extension，启动服务并显示二维码。重启 Copilot App，打开普通本地 Session。看到 `Connected runtimes` 后，手机点击「配对电脑」，扫码、核对信息并在浏览器登录 Azure。不要分享二维码或 `config.json`。
+脚本会按需启动 Azure 登录。按 Enter 确认创建单租户 Android 应用注册，或粘贴管理员提供的 Client ID。脚本会创建私有 container，安装用户级 extension，启动服务并显示二维码。重启 Copilot App，打开普通本地 Session。看到 `Connected runtimes` 后，手机进入设置，扫码、核对信息并在浏览器登录 Azure。不要分享二维码或 `config.json`。
 
 从 v0.1.2 升级先停止旧服务，运行 `.\setup.ps1 -Rotate` 并重新扫码。之后日常启动只需：
 
@@ -43,7 +43,7 @@ Android 8.0+。自行构建时，Windows 上安装 JDK 17 和 Android SDK Platfo
 
 `android\build\ghcp-mobile-relay.apk` 为个人测试用 debug 签名包。只在受信任且有锁屏保护的设备上使用。
 
-按 Project 展开父子 Session，点击名称查看最近 12 条以内的消息，滚到顶部加载更早内容。手机本地渲染 Markdown，复用已缓存的消息。点击「发送指令」后刷新对话查看回答，或点击「新建 Session」选择 Project 并输入首条指令。仅支持本机保存的对话历史，云端和远程历史暂不支持，审批仍在桌面进行。
+选择电脑和 Project，展开父子 Session，点击名称查看最近最多 12 条消息，滚到顶部加载更早内容。点 Project 的加号新建，点输入框旁的滑杆选择模型、推理级别和模式。点电脑状态圆点可检测响应。重新打开优先使用本地加密缓存，点刷新图标获取新回答。可预览回复链接中的文本、图片和静态网页。仅支持本机保存的对话历史，审批仍在桌面进行。
 
 ## 3. 协议和运行边界
 
@@ -64,11 +64,11 @@ sequenceDiagram
     B-->>M: 加密回执
 ```
 
-- 每个请求包含随机 UUID、Unix 毫秒时间戳和 `op`。`list` 调用 `list_sessions_and_chats` 和 `list_repositories`；`send` 校验 `target` 后优先由目标 extension 调用 `session.send()`，没有直连入口时才由其他 Session 调用 `send_session_message`；`create` 校验 Project 后调用 `create_session`，使用 `interactive` kickoff。`prompt` 上限 8000 个 UTF-16 code units。手机不能指定任意 tool、工作目录或 shell 命令。发送给已有 Session 的指令继承其当前权限和模式，可能导致文件修改或其他操作。
+- 每个请求包含随机 UUID、Unix 毫秒时间戳和 `op`。`list` 调用 `list_sessions_and_chats` 和 `list_repositories`；`send` 校验 `target` 后优先由目标 extension 调用 `session.send()`，没有直连入口时才由其他 Session 调用 `send_session_message`；`create` 校验 Project 后调用 `create_session`，默认使用 `interactive` kickoff。`prompt` 上限 8000 个 UTF-16 code units。手机不能指定任意 tool、工作目录或 shell 命令。发送给已有 Session 的指令继承其当前权限和模式，可能导致文件修改或其他操作。
 - 安装器生成随机 256-bit key。双方使用 AES-GCM，格式为 12 字节 nonce、UTF-8 JSON 密文、16 字节 tag，AAD 为 `relay-v1:<blob path>`。Storage 仍可看到访问时间、大小和随机 ID。二维码不含 Azure token。能访问 container 且持有配对 key 的人可向 App 发送指令。
 - 每次只接受一个请求。电脑约每 3 秒轮询一次，空闲时每天约 28,800 次读取，按 Azure 费率计费。手机每 1.5 秒检查一次，最多 30 次。请求在 5 分钟窗口内有效，需同步两端时钟。离线时 inbox 被占用，恢复后服务会清掉过期或无法认证的请求。首条请求可能超时后才被执行。关闭手机界面不会撤回请求。
 - `replies/{id}` 同时作为去重记录。先写 `pending` 再调用 App，避免进程重启后重复提交同一 ID。若中途崩溃，可能没有执行，也可能执行后未回写；不会自动重发。看到超时、未确认或 `pending` 时先到桌面核对，再决定是否重新提交。建议为实际 container 的 `replies/` 配置超过 1 天自动删除的 Blob lifecycle rule。
-- 登录失效时电脑执行 `az login`，手机点击「配对电脑 → 重新登录 Azure」。停用或设备遗失时按[安装指南](https://richarddzh.github.io/ghcp-mobile/#manage)撤销授权。
+- 登录失效时电脑执行 `az login`，手机点击「设置 → 电脑名 → 重新登录 Azure」。停用或设备遗失时按[安装指南](https://richarddzh.github.io/ghcp-mobile/#manage)撤销授权。
 
 ## 开发验证
 

@@ -30,7 +30,8 @@ try {
     if ((Get-FileHash $markdown).Hash -ne '81084A7035046FE306F0DBF16EF57A68D08EE5C97004EA867E62B5DB46E98AFB') {
         throw 'CommonMark checksum mismatch'
     }
-    Run javac -encoding UTF-8 --release 8 -cp "$Platform;$zxing;$markdown" -d $classes src\MainActivity.java src\Relay.java src\Envelope.java src\ScanActivity.java src\AzureLogin.java src\Markdown.java src\SessionTree.java
+    Run "$Tools\aapt.exe" package -f -m -J build -M AndroidManifest.xml -S res -I $Platform
+    Run javac -encoding UTF-8 --release 8 -cp "$Platform;$zxing;$markdown" -d $classes build\dev\mobile\relay\R.java src\MainActivity.java src\Relay.java src\Envelope.java src\ScanActivity.java src\AzureLogin.java src\Markdown.java src\SessionTree.java src\LocalData.java
     $json = 'build\json-20240303.jar'
     if (!(Test-Path $json)) {
         Invoke-WebRequest 'https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar' -OutFile $json
@@ -52,7 +53,7 @@ try {
         $manifest = 'build\AndroidManifest.xml'
         $xml.Save((Join-Path $PSScriptRoot $manifest))
     }
-    Run "$Tools\aapt.exe" package -f -M $manifest -I $Platform -F build\raw.apk
+    Run "$Tools\aapt.exe" package -f -M $manifest -S res -I $Platform -F build\raw.apk
     Set-Location build
     $entities = 'org/commonmark/internal/util/entities.properties'
     Run jar xf (Split-Path $markdown -Leaf) $entities META-INF/LICENSE.txt

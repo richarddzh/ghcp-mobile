@@ -78,10 +78,11 @@ export async function serve(path, key) {
     get size() { return clients.size; },
     async execute(cmd) {
       const available = [...clients.values()];
-      if (cmd.op === 'send') {
+      if (['options', 'configure', 'send'].includes(cmd.op)) {
         // Never retry through a different session after an ambiguous direct send.
         const target = available.find(c => c.id === cmd.target && c.direct);
         if (target) return target.client(cmd);
+        if (cmd.op !== 'send') return { unavailable: 'offline' };
       }
       for (const { id, client, socket } of available) {
         if (cmd.op === 'send' && id === cmd.target) continue;

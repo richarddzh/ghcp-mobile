@@ -1,6 +1,6 @@
 # Copilot Mobile Relay 技术设计
 
-本文对应 [v0.1.6](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.6)。安装、配对和撤销步骤见[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
+本文对应 [v0.1.7](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.7)。参见[功能与 UI 需求及验收清单](https://richarddzh.github.io/ghcp-mobile/requirements.html)和[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
 
 首次运行 `.\setup.ps1`，输入 Storage Account Resource ID。脚本通过 Azure CLI 查询订阅所属租户并校验 Blob endpoint，提示创建或复用单租户 Android public client，创建独立私有 container，安装 extension 并启动服务。脚本不分配 Azure 角色。旧版配置需通过 `.\setup.ps1 -Rotate` 更换。
 
@@ -15,7 +15,8 @@ Android 和电脑可以通过 Azure Blob Storage 双向传递指令和回执。�
 | 浏览 Session | 按 Project 分组，同组内依据 `creator_session_id` 展示父子关系 | 列表不读取正文；缺少父节点时放在组的第一层 |
 | 查看对话 | 打开时获取最近一页，滚到顶部按最早消息 ID 加载上一页，手动刷新最新回答 | 仅读取本机可见 Session 的文本，暂不支持云端和远程历史 |
 | 发送指令 | 核对完整 ID，优先使用目标 Session 的 `session.send()` | 单个本地 runtime 即可继续 Autopilot；收到回执后，任务可能还在处理或等待审批 |
-| 新建 Session | 选择已配置的 Project，调用 `create_session` 并附带首条 prompt | 使用 `interactive`；不从手机指定本地路径、分支或审批策略 |
+| 新建 Session | 选择已配置的 Project，调用 `create_session` 并附带首条 prompt | 默认 `interactive`，也可选择 `plan` 或 `autopilot`；不从手机指定本地路径、分支或审批策略 |
+| 设置参数 | `catalog` 获取新建选项，`options` 和 `configure` 读写已有 Session | 后者只路由到目标 runtime，按模型策略校验 model 和 reasoning 级别 |
 
 ## 2. 架构选择
 
@@ -33,7 +34,9 @@ flowchart LR
 
 至少一个普通本地 App runtime 需要运行。列表取自首个成功响应的 runtime，受其可见范围限制。extension 接入时报告是否支持 `session.send()`。目标支持直发或存在其他转发入口时，手机允许发送。只有列表查询可以在失败后切换入口；发送和新建不自动重试。退出 App 或所有 runtime 停止时服务暂停轮询。`tools.execute` 属于实验性接口，App 升级时应复查 tool 名称、参数和返回格式。
 
-首版面向一台电脑和一部手机，采用一个固定的 `inbox` 和按请求 ID 区分的 `replies`。相较于消息队列，单槽设计只需一个 container，代价是不能并发排队。手机在上一个请求未被取走时不能覆盖它。
+一部手机可配对多台电脑。每台电脑独立使用一个 container、固定的 `inbox` 和按请求 ID 区分的 `replies`。单槽不能并发排队，手机在上一个请求未被取走时不能覆盖它。
+
+服务约每 30 秒写入加密的 `health`，runtime 从无到有或全部断开时提前更新。无 runtime 时仍写心跳，暂停读取 `inbox`。手机在前台约每 30 秒读取状态，超过 90 秒或电脑时间领先超过 30 秒视为过期。主动检测通过 `ping` 调用只读的 `list_sessions_and_chats`，仅返回 `pong`，不传目录。心跳与检测结果均不写入内容缓存。
 
 ## 3. 一条指令的完整路径
 
@@ -50,7 +53,13 @@ flowchart LR
 
 Session 是一条对话，runtime 是运行它并调用工具的程序。`history` 只需要入口能列出目标，允许查看入口自身的历史。电脑验证目标和游标为 UUID 后，从 `%USERPROFILE%\.copilot\session-state\<UUID>\events.jsonl` 末尾倒序读，提取用户文本、助手文本及 `task_complete` 摘要，按时间正序返回。每页最多 12 条，约 512 KiB；单条大消息可独占一页，密文上限 4 MiB。文件格式由桌面环境决定，无法复现全部工具卡片或附件。
 
-电脑以配对 key 对目标 ID 和消息 JSON 计算 HMAC-SHA256，作为 `messages/<hash>` 的路径。手机提示最近缓存的引用，其他引用由电脑通过 HEAD 检查，仅在缺失时条件创建加密 Blob。回执只带有序引用和分页标记。Android 在内存中缓存最多 8 MiB 消息密文，按需下载缺失项，用 CommonMark 渲染。每次刷新仍需电脑在线。可为 `messages/` 配置独立保留期。
+电脑以配对 key 对目标 ID 和消息 JSON 计算 HMAC-SHA256，作为 `messages/<hash>` 的路径。手机提示最近缓存的引用，其他引用由电脑通过 HEAD 检查，仅在缺失时条件创建加密 Blob。回执只带有序引用和分页标记。Android 按电脑隔离目录、历史页、选项和预览，加密磁盘缓存合计 32 MiB。命中后直接展示，手动刷新或发送后才重新读取最新内容。
+
+`preview` 验证目标可见性和助手消息中的链接，只允许 Session 的 `files` 或记录工作目录下符合限制的普通文件。通过 `files/<hash>` 复用加密预览。单文件上限 3 MiB。图片采样解码；HTML 禁用脚本、网络和本地访问。
+
+### 刷新与界面状态
+
+可用宽度达到 720 dp 时显示双栏。后台线程负责 Storage 请求、缓存、目录树构建和消息页 Markdown 预处理。ListView 按需生成可见行。刷新目录只重建左栏，保留右侧输入焦点。用户切换目标时取消旧读取并递增请求序号，过期回调无法更新当前页面。取消等待不会撤回已写入的请求。发送、新建和修改设置仍串行处理，防止误操作。
 
 `list` 和 `create` 共用相同的传输流程。`list` 只返回界面需要的字段，过滤本地路径等原始元数据。`create` 先调用 `list_repositories` 校验 Project，再传入 `project_id` 和 `kickoff`。
 
@@ -60,8 +69,8 @@ Session 是一条对话，runtime 是运行它并调用工具的程序。`histor
 |---|---|
 | Storage 访问 | 电脑通过 `AzureCliCredential` 获取 Storage access token。Android 使用系统浏览器、Authorization Code + PKCE 和 `dev.mobile.relay://auth` 回调，请求 Azure Storage `user_impersonation` 和 `offline_access`。双方通过 HTTPS Bearer token 访问 Blob，实际权限由登录用户的 Azure RBAC 决定。 |
 | 数据内容 | 安装器生成 32 字节随机 key。AES-256-GCM 使用 12 字节随机 nonce 和 16 字节 tag，AAD 绑定协议版本与 Blob 路径。Storage 仍可观察访问时间、长度和请求 ID。 |
-| 设备配对 | `%USERPROFILE%\.copilot\mobile-relay\config.json` 依赖本机文件权限。二维码包含版本号、电脑名、无查询参数的 container URL、Tenant ID、Client ID 和配对 key，不含 Azure token。手机加密暂存登录请求，回调时校验 state 和 15 分钟有效期，可在进程重建后恢复。首次登录成功即用 Android Keystore 保护的密钥加密保存配置和 refresh token，再获取列表。切换电脑时先验证新电脑的列表再替换原配置。 |
-| 操作权限 | 电脑只分派 `list`、`send`、`create`。没有任意 RPC、shell 或远程批准接口。但 prompt 可以触发目标 Session 已获授权的操作，配对文件应按远程控制凭据保护。 |
+| 设备配对 | `%USERPROFILE%\.copilot\mobile-relay\config.json` 依赖本机文件权限。二维码包含版本号、电脑名、无查询参数的 container URL、Tenant ID、Client ID 和配对 key，不含 Azure token。手机加密暂存登录请求，回调时校验 state 和 15 分钟有效期，可在进程重建后恢复。首次登录成功即用 Android Keystore 保护的密钥加密保存该电脑的配置和 refresh token，再获取列表。新增电脑保留其他配对。 |
+| 操作权限 | 电脑只分派 `list`、`history`、`preview`、`send`、`create`、`catalog`、`options`、`configure` 和 `ping`。没有任意 RPC、shell 或远程批准接口。prompt 可以触发目标 Session 已获授权的操作，配对文件应按远程控制凭据保护。 |
 
 登录过期可单独重新登录，无需更换配对 key。手机丢失时先停止服务，再撤销访问并轮换 key。删除本机配置无法使已复制的凭据失效。对于公司代码，还需确认组织允许将这些加密数据放入选定的 Storage account。
 

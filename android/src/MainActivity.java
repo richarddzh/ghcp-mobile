@@ -3,191 +3,949 @@ package dev.mobile.relay;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.util.AtomicFile;
 import android.os.Bundle;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.text.InputFilter;
-import android.view.Gravity;
-import android.view.View;
-import android.view.WindowManager;
+import android.text.TextUtils;
+import android.text.method.LinkMovementMethod;
+import android.webkit.*;
+import android.util.AtomicFile;
+import android.view.*;
 import android.widget.*;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
-    private static final int INK = 0xff172337, BLUE = 0xff1857bc, MUTED = 0xff52647a;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private LinearLayout rows;
-    private TextView status, machine, title;
-    private ScrollView scroll;
-    private JSONArray sessions = new JSONArray();
+    private static final int INK = 0xff182338, BLUE = 0xff205ad2, MUTED = 0xff576983,
+            PAPER = 0xffffffff, MIST = 0xfff3f6fb, SKY = 0xffe0ebff;
+    private final ExecutorService worker = Executors.newFixedThreadPool(2);
     private final Set<String> collapsed = new HashSet<>();
-    private final ArrayList<JSONObject> messages = new ArrayList<>();
-    private JSONObject selected;
-    private boolean more;
-    private int treeY;
-    private Button connect, refresh, create;
-    private ProgressBar progress;
-    private Relay relay;
-    private JSONArray projects = new JSONArray();
+    private final Map<String,String> drafts = new HashMap<>();
+    private final List<JSONObject> messages = new ArrayList<>();
     private AtomicFile config, loginFile;
-    private JSONObject pairing;
-    private boolean busy;
+    private LocalData cache;
+    private volatile JSONObject devices = new JSONObject();
+    private JSONObject selected, options;
+    private final Map<String,Relay> clients = new ConcurrentHashMap<>();
+    private final Map<String,Relay.Health> states = new HashMap<>();
+    private final Map<String,List<TextView>> indicators = new HashMap<>();
+    private final Map<String,Long> checked = new HashMap<>();
+    private final Set<String> checking = new HashSet<>();
+    private final ExecutorService monitor = Executors.newFixedThreadPool(2);
+    private boolean foreground;
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            if (!foreground) return;
+            long now = android.os.SystemClock.elapsedRealtime();
+            for (String id : indicators.keySet()) {
+                Relay client = clients.get(id);
+                if (client == null || now - checked.getOrDefault(id, -30000L) < 30000 || !checking.add(id)) continue;
+                monitor.execute(() -> {
+                    Relay.Health health;
+                    try { health = client.health(); }
+                    catch (Exception e) { health = Relay.Health.UNREACHABLE; }
+                    Relay.Health result = health;
+                    runOnUiThread(() -> {
+                        checking.remove(id);
+                        if (isDestroyed() || clients.get(id) != client) return;
+                        checked.put(id, android.os.SystemClock.elapsedRealtime());
+                        if (result != Relay.Health.READY || states.get(id) != Relay.Health.FAILED)
+                            displayHealth(id, result);
+                    });
+                });
+            }
+            content.removeCallbacks(this);
+            content.postDelayed(this, 5000);
+        }
+    };
+    private JSONArray projects = new JSONArray();
+    private Map<String,SessionTree.Group> groups = Collections.emptyMap();
+    private String pc, project, draftKey;
+    private Relay relay;
+    private boolean busy, wide, settings, creating, more;
+    private Future<?> pendingRead;
+    private int generation;
+    private TextView feedback, chatIndicator;
+    private LinearLayout content;
+    private final android.util.LruCache<String,CharSequence> rendered = new android.util.LruCache<String,CharSequence>(512 * 1024) {
+        @Override protected int sizeOf(String key, CharSequence text) { return 1 + text.length(); }
+    };
+    private ProgressBar progress;
+    private ListView nav, thread;
+    private EditText input;
+    private int navIndex, navY, anchor = -1, offset;
 
-    private int dp(int size) { return Math.round(size * getResources().getDisplayMetrics().density); }
+    private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
 
-    private TextView text(String value, int size, int color) {
-        TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(size);
-        view.setTextColor(color);
-        view.setPadding(0, dp(5), 0, dp(5));
-        return view;
+    private LinearLayout box(boolean vertical, int color) {
+        LinearLayout v = new LinearLayout(this);
+        v.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        if (!vertical) v.setGravity(Gravity.CENTER_VERTICAL);
+        v.setBackgroundColor(color);
+        return v;
     }
 
-    private Button button(String label, View.OnClickListener handler) {
-        Button button = new Button(this);
-        button.setText(label);
-        button.setTextColor(BLUE);
-        button.setOnClickListener(handler);
-        return button;
+    private GradientDrawable rounded(int color, int radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        return shape;
+    }
+
+    private TextView text(String value, int size, int color) {
+        TextView v = new TextView(this);
+        v.setText(value);
+        v.setTextSize(size);
+        v.setTextColor(color);
+        v.setPadding(dp(14), dp(10), dp(14), dp(10));
+        return v;
+    }
+
+    private void fill(LinearLayout parent, View v) {
+        boolean vertical = parent.getOrientation() == LinearLayout.VERTICAL;
+        parent.addView(v, new LinearLayout.LayoutParams(vertical ? -1 : 0, vertical ? 0 : -2, 1));
+    }
+
+    private ImageButton icon(int resource, String label, Runnable action) {
+        ImageButton b = new ImageButton(this);
+        b.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        b.setImageResource(resource);
+        b.setColorFilter(BLUE);
+        b.setBackgroundResource(android.R.drawable.list_selector_background);
+        b.setContentDescription(label);
+        b.setTooltipText(label);
+        b.setOnClickListener(v -> {
+            if (resource == R.drawable.back || canNavigate()) action.run();
+            else notice("正在处理，请稍候");
+        });
+        return b;
+    }
+
+    private LinearLayout bar(String label, boolean back) {
+        LinearLayout line = box(false, PAPER);
+        line.setMinimumHeight(dp(48));
+        if (back) line.addView(icon(R.drawable.back, "返回", this::onBackPressed));
+        TextView title = text(label, 16, INK);
+        title.setPadding(dp(back ? 0 : 16), 0, dp(4), 0);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setSingleLine();
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        fill(line, title);
+        return line;
+    }
+
+    private void notice(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+    }
+
+    private void displayHealth(String id, Relay.Health health) {
+        states.put(id, health);
+        int color;
+        switch (health) {
+            case READY: case CONFIRMED: color = 0xff168451; break;
+            case WAITING: color = 0xffb36a00; break;
+            case FAILED: case STALE: color = 0xffbd3030; break;
+            default: color = MUTED;
+        }
+        for (TextView dot : indicators.getOrDefault(id, Collections.emptyList())) {
+            dot.setTextColor(color);
+            dot.setContentDescription(health.label + "，点击检测");
+            dot.setTooltipText(health.label);
+        }
+    }
+
+    private TextView indicator(String id) {
+        TextView dot = text("●", 14, MUTED);
+        dot.setPadding(0, 0, 0, 0);
+        dot.setGravity(Gravity.CENTER);
+        dot.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        indicators.computeIfAbsent(id, ignored -> new ArrayList<>()).add(dot);
+        displayHealth(id, states.getOrDefault(id, Relay.Health.UNKNOWN));
+        dot.setOnClickListener(v -> {
+            Relay client = clients.get(id);
+            if (client == null) return;
+            new AlertDialog.Builder(this).setTitle(client.machine).setMessage(states.get(id).label)
+                    .setNegativeButton("关闭", null)
+                    .setPositiveButton("检测响应", (dialog, index) -> fetch(() -> {
+                        Relay.Health status = client.health();
+                        if (status != Relay.Health.READY) return status;
+                        try {
+                            return client.execute(new JSONObject().put("op", "ping")).getBoolean("pong")
+                                    ? Relay.Health.CONFIRMED : Relay.Health.FAILED;
+                        } catch (Exception e) {
+                            if (Thread.currentThread().isInterrupted()) throw e;
+                            return Relay.Health.FAILED;
+                        }
+                    }, status -> {
+                        displayHealth(id, status);
+                        notice(status.label);
+                    })).show();
+        });
+        return dot;
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        foreground = true;
+        tick.run();
+    }
+
+    @Override protected void onStop() {
+        foreground = false;
+        content.removeCallbacks(tick);
+        super.onStop();
+    }
+
+    private <T> void run(Callable<T> job, Consumer<T> done) {
+        execute(job, done, false);
+    }
+
+    private <T> void fetch(Callable<T> job, Consumer<T> done) {
+        execute(job, done, true);
+    }
+
+    private void finishJob() {
+        pendingRead = null;
+        busy = false;
+        progress.setVisibility(View.INVISIBLE);
+        feedback.setVisibility(View.GONE);
+    }
+
+    private <T> void execute(Callable<T> job, Consumer<T> done, boolean reading) {
+        cancelRead();
+        if (busy) return;
+        busy = true;
+        int ticket = ++generation;
+        progress.setVisibility(View.VISIBLE);
+        feedback.setVisibility(View.GONE);
+        feedback.postDelayed(() -> {
+            if (busy && generation == ticket && !isDestroyed()) {
+                feedback.setText(reading ? "正在读取…  点击取消等待" : "正在处理…");
+                feedback.setVisibility(View.VISIBLE);
+            }
+        }, 1000);
+        Future<?> future = worker.submit(() -> {
+            try {
+                T result = job.call();
+                runOnUiThread(() -> {
+                    if (isDestroyed() || ticket != generation) return;
+                    finishJob();
+                    done.accept(result);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (isDestroyed() || ticket != generation) return;
+                    finishJob();
+                    feedback.setText(e instanceof Relay.Notice ? e.getMessage() :
+                            "操作失败，请检查本地存储、网络和桌面状态。重发前请核对。");
+                    feedback.setVisibility(View.VISIBLE);
+                });
+            }
+        });
+        if (reading) pendingRead = future;
+    }
+
+    private void cancelRead() {
+        if (pendingRead == null) return;
+        generation++;
+        pendingRead.cancel(true);
+        finishJob();
+    }
+
+    private boolean canNavigate() {
+        cancelRead();
+        return !busy;
     }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setBackgroundColor(0xfff3f6fb);
-        page.setOnApplyWindowInsetsListener((v, insets) -> {
-            v.setPadding(dp(18) + insets.getSystemWindowInsetLeft(), dp(16) + insets.getSystemWindowInsetTop(),
-                    dp(18) + insets.getSystemWindowInsetRight(), dp(12) + insets.getSystemWindowInsetBottom());
-            return insets;
+        LinearLayout root = box(true, PAPER);
+        root.setOnApplyWindowInsetsListener((v, i) -> {
+            v.setPadding(i.getSystemWindowInsetLeft(), i.getSystemWindowInsetTop(),
+                    i.getSystemWindowInsetRight(), i.getSystemWindowInsetBottom());
+            return i;
         });
-        page.addView(text("COPILOT  /  RELAY", 13, BLUE));
-        title = text("Sessions", 30, INK);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        page.addView(title);
-        machine = text("尚未配对电脑", 15, MUTED);
-        page.addView(machine);
-        LinearLayout actions = new LinearLayout(this);
-        connect = button("配对电脑", v -> {
-            if (selected != null) { closeSession(); return; }
-            loginFile.delete();
-            machine.setText(relay == null ? "尚未配对电脑" : "已配对 · " + relay.machine);
-            if (pairing == null) startActivityForResult(new Intent(this, ScanActivity.class), 2);
-            else new AlertDialog.Builder(this).setTitle("配对电脑")
-                    .setItems(new String[]{"重新登录 Azure", "扫描电脑二维码", "移除本机配对和登录"}, (dialog, index) -> {
-                        if (index == 0) signIn(pairing);
-                        else if (index == 1) startActivityForResult(new Intent(this, ScanActivity.class), 2);
-                        else {
-                            config.delete();
-                            if (config.getBaseFile().exists()) { update(false, "移除失败，请清除应用数据。"); return; }
-                            pairing = null;
-                            relay = null;
-                            projects = new JSONArray();
-                            rows.removeAllViews();
-                            machine.setText("尚未配对电脑");
-                            update(false, "本机配对已移除，浏览器登录状态不变。");
-                        }
-                    }).show();
-        });
-        refresh = button("刷新", v -> {
-            if (selected == null) submit("list", null, null);
-            else loadHistory(false);
-        });
-        create = button("新建 Session", v -> {
-            if (selected == null) chooseProject();
-            else compose("send", selected);
-        });
-        actions.addView(connect);
-        actions.addView(refresh);
-        actions.addView(create, new LinearLayout.LayoutParams(0, -2, 1));
-        page.addView(actions);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
-        page.addView(progress);
-        status = text("", 14, MUTED);
-        page.addView(status);
-        scroll = new ScrollView(this);
-        scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
-            if (selected != null && more && !busy && y < oldY && y <= dp(32)) loadHistory(true);
+        root.addView(progress, -1, dp(3));
+        feedback = text("", 14, MUTED);
+        feedback.setBackgroundColor(MIST);
+        feedback.setVisibility(View.GONE);
+        feedback.setOnClickListener(v -> {
+            if (busy) cancelRead();
+            else feedback.setVisibility(View.GONE);
         });
-        rows = new LinearLayout(this);
-        rows.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(rows);
-        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        setContentView(page);
+        root.addView(feedback);
+        content = box(false, SKY);
+        fill(root, content);
+        setContentView(root);
         config = new AtomicFile(new File(getNoBackupFilesDir(), "pairing.bin"));
         loginFile = new AtomicFile(new File(getNoBackupFilesDir(), "login.bin"));
-        if (Intent.ACTION_VIEW.equals(getIntent().getAction()))
-            finishLogin(getIntent());
-        else if (config.getBaseFile().exists()) load();
-        else update(false, "点击「配对电脑」扫码并登录 Azure。");
+        run(() -> {
+            cache = new LocalData(new File(getCacheDir(), "conversations"), deviceKey());
+            if (!config.getBaseFile().exists()) return new JSONObject();
+            JSONObject saved = read(config, "device");
+            if (!saved.has("devices") && !saved.has("pairing")) {
+                runOnUiThread(() -> notice("旧配对已停用，请在设置中重新扫码。"));
+                return new JSONObject();
+            }
+            JSONObject restored = LocalData.devices(saved);
+            for (Iterator<String> it = restored.keys(); it.hasNext();) {
+                String id = it.next();
+                JSONObject record = restored.getJSONObject(id);
+                JSONObject value = record.getJSONObject("pairing");
+                Relay client = new Relay(value);
+                client.login.restore(record.getString("refresh"), store(value, client));
+                clients.put(id, client);
+            }
+            return restored;
+        }, saved -> {
+            devices = saved;
+            draw();
+            if (Intent.ACTION_VIEW.equals(getIntent().getAction())) finishLogin(getIntent());
+        });
     }
 
-    private void update(boolean running, String message) {
-        busy = running;
-        connect.setEnabled(!busy);
-        refresh.setEnabled(!busy && relay != null);
-        create.setEnabled(!busy && (selected == null ? projects.length() > 0 : !selected.optBoolean("host")));
-        progress.setVisibility(busy ? View.VISIBLE : View.INVISIBLE);
-        status.setText(selected != null && selected.optBoolean("host")
-                ? "当前电脑端不支持直接发送。请更新电脑服务和 extension，重启 Copilot App 后刷新列表。\n" + message : message);
+    @Override public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        remember();
+        draw();
     }
 
-    @Override protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        if (result != RESULT_OK || data == null) return;
-        if (request == 2 && data.hasExtra("pairing")) {
-            try {
-                JSONObject value = new JSONObject(data.getStringExtra("pairing"));
-                Relay candidate = new Relay(value);
-                new AlertDialog.Builder(this).setTitle("确认电脑和 Azure 应用")
-                        .setMessage(candidate.machine + "\n" + candidate.container + "\nTenant: " + value.getString("tenantId")
-                                + "\nClient ID: " + value.getString("clientId") + "\n请与自己的电脑核对后再登录。")
-                        .setPositiveButton("登录 Azure", (dialog, which) -> signIn(value))
-                        .setNegativeButton("取消", null).show();
-            } catch (Exception e) {
-                update(false, e instanceof Relay.Notice ? e.getMessage() : "无效的配对二维码。");
+    private void remember() {
+        if (nav != null && nav.getChildCount() > 0) {
+            navIndex = nav.getFirstVisiblePosition();
+            navY = nav.getChildAt(0).getTop() - nav.getPaddingTop();
+        }
+        if (input != null) {
+            if (input.length() == 0) drafts.remove(draftKey);
+            else drafts.put(draftKey, input.getText().toString());
+        }
+        if (thread != null && thread.getChildCount() > 0) {
+            anchor = thread.getFirstVisiblePosition();
+            offset = thread.getChildAt(0).getTop() - thread.getPaddingTop();
+        }
+    }
+
+    private void draw() {
+        if (!busy) feedback.setVisibility(View.GONE);
+        indicators.clear();
+        chatIndicator = null;
+        content.post(tick);
+        wide = getResources().getConfiguration().screenWidthDp >= 720;
+        content.removeAllViews();
+        thread = null;
+        input = null;
+        nav = null;
+        if (wide || selected == null || settings) {
+            LinearLayout panel = box(true, PAPER);
+            content.addView(panel, wide && !settings ? dp(302) : -1, -1);
+            navigation(panel);
+        }
+        if (settings) return;
+        if (wide) content.addView(new View(this), dp(1), -1);
+        if (selected != null || wide) {
+            LinearLayout chat = box(true, MIST);
+            content.addView(chat, new LinearLayout.LayoutParams(0, -1, 1));
+            if (selected != null) conversation(chat);
+            else {
+                chat.setGravity(Gravity.CENTER);
+                chat.addView(text("选择一个 Session 开始对话", 16, MUTED));
             }
         }
     }
 
-    private void signIn(JSONObject value) {
-        String url;
-        try {
-            Relay candidate = new Relay(value);
-            url = candidate.login.authorize();
-            boolean switching = pairing != null && !pairing.getString("key").equals(value.getString("key"));
-            save(loginFile, "login", candidate.login.pendingLogin().put("pairing", value).put("switching", switching));
-            machine.setText("等待 Azure 登录 · " + candidate.machine);
-            update(false, "请在浏览器登录 Azure。若已取消，请重新点击「配对电脑」。");
-        } catch (Exception e) {
-            update(false, "无法安全保存登录请求，请检查手机存储空间和系统密钥库。");
+    private TextView row(String name, int depth, boolean active, Runnable action) {
+        TextView v = text(name, 16, active ? BLUE : INK);
+        v.setGravity(Gravity.CENTER_VERTICAL);
+        v.setMinHeight(dp(52));
+        v.setMaxLines(2);
+        v.setEllipsize(TextUtils.TruncateAt.END);
+        v.setPadding(dp(16 + Math.min(depth, 6) * 16), dp(10), dp(12), dp(10));
+        if (active) v.setBackground(rounded(SKY, 12));
+        else v.setBackgroundResource(android.R.drawable.list_selector_background);
+        v.setOnClickListener(view -> { if (canNavigate()) action.run(); });
+        return v;
+    }
+
+    private void navigation(LinearLayout panel) {
+        String title = settings ? "设置" : pc == null ? "我的电脑" :
+                groups.containsKey(project) ? groups.get(project).name : relay.machine;
+        LinearLayout header = bar(title, settings || (!wide && pc != null));
+        if (settings) header.addView(icon(R.drawable.scan, "扫码配对电脑",
+                () -> startActivityForResult(new Intent(this, ScanActivity.class), 2)));
+        else {
+            if (!wide && pc != null) header.addView(indicator(pc));
+            if (project != null) for (int i = 0; i < projects.length(); i++) {
+                JSONObject p = projects.optJSONObject(i);
+                if (project.equals(p.optString("id"))) {
+                    header.addView(icon(R.drawable.add, "新建 Session", () -> open(p, true)));
+                    break;
+                }
+            }
+            if (pc != null) header.addView(icon(R.drawable.refresh, "刷新目录", () -> directory(true)));
+            if (pc == null || wide) header.addView(icon(R.drawable.settings, "设置", () -> {
+                remember();
+                settings = true;
+                draw();
+            }));
+        }
+        panel.addView(header);
+        nav = new ListView(this);
+        nav.setDivider(null);
+        nav.setPadding(dp(6), dp(4), dp(6), dp(12));
+        List<Supplier<View>> rows = new ArrayList<>();
+        fill(panel, nav);
+        if (settings || pc == null || wide) {
+            if (devices.length() == 0) rows.add(() -> row(settings ? "扫描电脑二维码" : "前往设置添加电脑", 0, true, () -> {
+                if (settings) startActivityForResult(new Intent(this, ScanActivity.class), 2);
+                else { settings = true; draw(); }
+            }));
+            devices.keys().forEachRemaining(id -> {
+                JSONObject value = devices.optJSONObject(id).optJSONObject("pairing");
+                LinearLayout line = box(false, PAPER);
+                fill(line, row((wide && !settings ? id.equals(pc) ? "▾  " : "▸  " : "") + value.optString("machine"),
+                        0, id.equals(pc), () -> {
+                            if (settings) manage(id, value);
+                            else if (id.equals(pc)) { reset(); draw(); }
+                            else connected(id, clients.get(id));
+                        }));
+                line.addView(indicator(id));
+                rows.add(() -> line);
+                if (wide && !settings && id.equals(pc)) projects(rows);
+            });
+        } else projects(rows);
+        nav.setAdapter(new BaseAdapter() {
+            public int getCount() { return rows.size(); }
+            public Object getItem(int i) { return rows.get(i); }
+            public long getItemId(int i) { return i; }
+            public int getItemViewType(int i) { return IGNORE_ITEM_VIEW_TYPE; }
+            public View getView(int i, View old, ViewGroup parent) { return rows.get(i).get(); }
+        });
+        if (!rows.isEmpty()) nav.setSelectionFromTop(Math.min(navIndex, rows.size() - 1), navY);
+    }
+
+    private void projects(List<Supplier<View>> rows) {
+        if (groups.isEmpty()) rows.add(() -> text("暂无项目，可刷新目录", 14, MUTED));
+        groups.forEach((id, group) -> {
+            boolean open = id.equals(project);
+            if (wide || project == null) rows.add(() -> row((wide ? open ? "▾  " : "▸  " : "") + group.name + "  ·  " + group.count,
+                    wide ? 1 : 0, open, () -> {
+                        remember();
+                        if (!wide) navIndex = navY = 0;
+                        project = open ? null : id;
+                        draw();
+                    }));
+            if (!open) return;
+            if (group.count == 0) rows.add(() -> text("暂无对话，点 + 新建", 14, MUTED));
+            for (SessionTree.Row item : group.roots) session(rows, item, wide ? 2 : 0);
+        });
+    }
+
+    private void session(List<Supplier<View>> rows, SessionTree.Row entry, int depth) {
+        boolean folded = collapsed.contains(entry.item.optString("id"));
+        rows.add(() -> sessionRow(entry, depth, folded));
+        if (!folded) for (SessionTree.Row child : entry.children) session(rows, child, depth + 1);
+    }
+
+    private View sessionRow(SessionTree.Row entry, int depth, boolean folded) {
+        JSONObject item = entry.item;
+        String id = item.optString("id");
+        LinearLayout line = box(false, PAPER);
+        line.setPadding(dp(Math.min(depth, 6) * 14), 0, 0, 0);
+        if (!entry.children.isEmpty()) {
+            ImageButton toggle = icon(R.drawable.chevron, folded ? "展开" : "折叠", () -> {
+                remember();
+                if (!collapsed.add(id)) collapsed.remove(id);
+                draw();
+            });
+            toggle.setRotation(folded ? 0 : 90);
+            line.addView(toggle);
+        }
+        TextView name = text(item.optString("name"), 15, INK);
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setMinHeight(dp(48));
+        name.setGravity(Gravity.CENTER_VERTICAL);
+        name.setOnClickListener(v -> { if (canNavigate()) open(item, false); });
+        if (selected != null && id.equals(selected.optString("id"))) line.setBackground(rounded(SKY, 12));
+        fill(line, name);
+        return line;
+    }
+
+    private void reset() {
+        remember();
+        selected = null;
+        project = pc = null;
+        relay = null;
+        groups = Collections.emptyMap();
+        projects = new JSONArray();
+        messages.clear();
+        collapsed.clear();
+        navIndex = navY = 0;
+    }
+
+    @Override public void onBackPressed() {
+        cancelRead();
+        if (busy) { notice("正在处理，请稍候"); return; }
+        remember();
+        if (settings) settings = false;
+        else if (selected != null) { selected = null; messages.clear(); }
+        else if (project != null) { project = null; navIndex = navY = 0; }
+        else if (pc != null) reset();
+        else { super.onBackPressed(); return; }
+        draw();
+    }
+
+    private void connected(String id, Relay next) {
+        reset();
+        pc = id;
+        relay = next;
+        draw();
+        directory(false);
+    }
+
+    private void directory(boolean refresh) {
+        String device = pc;
+        Relay client = relay;
+        fetch(() -> {
+                    JSONObject data = cache.load(device, "directory", refresh, () -> client.execute(new JSONObject().put("op", "list")));
+                    Map<String,SessionTree.Group> tree = SessionTree.build(data.getJSONArray("sessions"));
+                    JSONArray catalog = data.getJSONArray("projects");
+                    for (int i = 0; i < catalog.length(); i++) {
+                        JSONObject p = catalog.getJSONObject(i);
+                        tree.putIfAbsent(p.optString("id"), new SessionTree.Group(p.optString("name")));
+                    }
+                    return new AbstractMap.SimpleImmutableEntry<>(data, tree);
+                },
+                result -> {
+                    remember();
+                    groups = result.getValue();
+                    projects = result.getKey().optJSONArray("projects");
+                    JSONArray sessions = result.getKey().optJSONArray("sessions");
+                    if (project != null && !groups.containsKey(project)) project = null;
+                    if (selected != null && !creating) {
+                        for (int i = 0; i < sessions.length(); i++) {
+                            JSONObject item = sessions.optJSONObject(i);
+                            if (item.optString("id").equals(selected.optString("id"))) selected = item;
+                        }
+                    }
+                    if (wide && selected != null && !settings) {
+                        // Keep the editor, IME and conversation scroll position intact.
+                        LinearLayout panel = (LinearLayout) nav.getParent();
+                        indicators.clear();
+                        indicators.computeIfAbsent(pc, ignored -> new ArrayList<>()).add(chatIndicator);
+                        panel.removeAllViews();
+                        navigation(panel);
+                    } else draw();
+                });
+    }
+
+    private void open(JSONObject item, boolean create) {
+        remember();
+        selected = item;
+        creating = create;
+        draftKey = pc + ":" + create + ":" + item.optString("id");
+        options = null;
+        anchor = -1;
+        more = false;
+        messages.clear();
+        draw();
+        if (!create) history(false, false);
+    }
+
+    private void conversation(LinearLayout chat) {
+        LinearLayout header = bar((creating ? "新建 · " : "") + selected.optString("name"), !wide);
+        chatIndicator = indicator(pc);
+        header.addView(chatIndicator);
+        if (!creating) header.addView(icon(R.drawable.refresh, "刷新对话", () -> history(false, true)));
+        chat.addView(header);
+        thread = new ListView(this);
+        thread.setDivider(null);
+        thread.setPadding(dp(12), dp(8), dp(12), dp(8));
+        thread.setSelector(android.R.color.transparent);
+        thread.setAdapter(new BaseAdapter() {
+            public int getCount() { return messages.size() + (more ? 1 : 0); }
+            public Object getItem(int i) { return more && i == 0 ? null : messages.get(i - (more ? 1 : 0)); }
+            public long getItemId(int i) { return i; }
+            public int getViewTypeCount() { return 2; }
+            public int getItemViewType(int i) { return more && i == 0 ? 1 : 0; }
+            public View getView(int i, View old, ViewGroup parent) {
+                JSONObject message = (JSONObject) getItem(i);
+                if (message != null) return bubble(message, (LinearLayout) old);
+                TextView earlier = text("加载更早的消息", 14, BLUE);
+                earlier.setGravity(Gravity.CENTER);
+                earlier.setOnClickListener(v -> history(true, false));
+                return earlier;
+            }
+        });
+        thread.setOnScrollListener(new AbsListView.OnScrollListener() {
+            private boolean scrolling;
+            public void onScrollStateChanged(AbsListView v, int state) { scrolling = state != SCROLL_STATE_IDLE; }
+            public void onScroll(AbsListView v, int first, int count, int total) {
+                if (v == thread && scrolling && first == 0 && more && !busy) history(true, false);
+            }
+        });
+        fill(chat, thread);
+        if (anchor >= 0) thread.setSelectionFromTop(anchor, offset);
+        else bottom();
+        if (selected.optBoolean("host")) {
+            chat.addView(text("只读 · 更新电脑端并刷新目录后再试", 14, MUTED));
             return;
         }
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-        } catch (android.content.ActivityNotFoundException e) {
-            loginFile.delete();
-            machine.setText(relay == null ? "尚未配对电脑" : "已配对 · " + relay.machine);
-            update(false, "无法打开 Azure 登录，请检查系统浏览器。");
+        LinearLayout controls = box(false, PAPER);
+        controls.setPadding(dp(4), dp(8), dp(6), dp(8));
+        controls.addView(icon(R.drawable.tune, "模型、推理级别和模式", () -> parameters(false)));
+        input = new EditText(this);
+        input.setBackground(rounded(MIST, 22));
+        input.setPadding(dp(16), dp(10), dp(16), dp(10));
+        input.setHint(creating ? "输入首条指令" : "输入消息");
+        input.setTextSize(16);
+        input.setMaxLines(5);
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8000)});
+        input.setText(drafts.get(draftKey));
+        input.setSelection(input.length());
+        fill(controls, input);
+        ImageButton send = icon(R.drawable.send, "发送", this::send);
+        send.setColorFilter(PAPER);
+        send.setBackground(rounded(BLUE, 24));
+        ((LinearLayout.LayoutParams) send.getLayoutParams()).leftMargin = dp(6);
+        controls.addView(send);
+        chat.addView(controls);
+    }
+
+    private View bubble(JSONObject item, LinearLayout line) {
+        boolean mine = "user".equals(item.optString("role"));
+        if (line == null) {
+            line = box(true, MIST);
+            TextView body = text("", 16, INK);
+            body.setMaxWidth(dp(640));
+            body.setLineSpacing(dp(3), 1);
+            body.setTextIsSelectable(true);
+            line.addView(body, -2, -2);
         }
+        line.setGravity(mine ? Gravity.END : Gravity.START);
+        line.setPadding(mine ? dp(32) : 0, dp(5), mine ? 0 : dp(32), dp(5));
+        TextView body = (TextView) line.getChildAt(0);
+        body.setBackground(rounded(mine ? SKY : PAPER, 18));
+        String ref = item.optString("ref");
+        body.setTag(ref);
+        CharSequence formatted = rendered.get(ref);
+        if (formatted == null) {
+            body.setText("…");
+            worker.execute(() -> {
+                CharSequence text = formatMessage(item);
+                body.post(() -> {
+                    if (!isDestroyed() && ref.equals(body.getTag())) body.setText(text);
+                });
+            });
+        } else body.setText(formatted);
+        body.setMovementMethod(LinkMovementMethod.getInstance());
+        return line;
+    }
+
+    private CharSequence formatMessage(JSONObject item) {
+        String ref = item.optString("ref");
+        CharSequence formatted = rendered.get(ref);
+        if (formatted == null) {
+            boolean mine = "user".equals(item.optString("role"));
+            String message = item.optString("id");
+            formatted = Markdown.render(item.optString("text"), mine ? null : link -> preview(message, link, false));
+            rendered.put(ref, formatted);
+        }
+        return formatted;
+    }
+
+    private void preview(String message, String link, boolean refresh) {
+        String target = selected.optString("id");
+        String topic = "preview:" + target + ":" + message + ":" + link;
+        String device = pc;
+        Relay client = relay;
+        fetch(() -> {
+            JSONObject file = cache.read(device, topic);
+            if (file == null || refresh) {
+                JSONObject result = client.preview(target, message, link, file);
+                if (file != result) cache.write(device, topic, result);
+                file = result;
+            }
+            byte[] bytes = Base64.getDecoder().decode(file.getString("data"));
+            String name = file.getString("name"), kind = file.getString("kind");
+            if ("image".equals(kind)) {
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+                if (opts.outWidth < 1 || opts.outHeight < 1) throw new Relay.Notice("无法识别图片。");
+                opts.inSampleSize = 1;
+                while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 2560) opts.inSampleSize *= 2;
+                opts.inJustDecodeBounds = false;
+                Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+                if (bitmap == null) throw new Relay.Notice("图片解码失败。");
+                return new Preview(name, kind, null, bitmap);
+            }
+            return new Preview(name, kind, new String(bytes, StandardCharsets.UTF_8), null);
+        }, file -> showPreview(file, () -> preview(message, link, true)));
+    }
+
+    private static final class Preview {
+        final String name, kind, text;
+        final Bitmap image;
+        Preview(String name, String kind, String text, Bitmap image) {
+            this.name = name;
+            this.kind = kind;
+            this.text = text;
+            this.image = image;
+        }
+    }
+
+    private void showPreview(Preview file, Runnable refresh) {
+        android.app.Dialog dialog = new android.app.Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        LinearLayout page = box(true, PAPER);
+        page.setOnApplyWindowInsetsListener((v, i) -> {
+            v.setPadding(i.getSystemWindowInsetLeft(), i.getSystemWindowInsetTop(),
+                    i.getSystemWindowInsetRight(), i.getSystemWindowInsetBottom());
+            return i;
+        });
+        LinearLayout header = bar(file.name, false);
+        header.addView(icon(R.drawable.refresh, "刷新文件", () -> { dialog.dismiss(); refresh.run(); }));
+        header.addView(icon(R.drawable.back, "返回对话", dialog::dismiss), 0);
+        page.addView(header);
+        if (file.image != null) {
+            ImageView image = new ImageView(this);
+            image.setContentDescription(file.name);
+            image.setImageBitmap(file.image);
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            fill(page, image);
+        } else if ("html".equals(file.kind)) {
+            WebView web = new WebView(this);
+            WebSettings prefs = web.getSettings();
+            prefs.setJavaScriptEnabled(false);
+            prefs.setAllowFileAccess(false);
+            prefs.setAllowContentAccess(false);
+            prefs.setBlockNetworkLoads(true);
+            prefs.setBuiltInZoomControls(true);
+            prefs.setDisplayZoomControls(false);
+            prefs.setCacheMode(WebSettings.LOAD_NO_CACHE);
+            web.setWebViewClient(new WebViewClient() {
+                @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) { return true; }
+            });
+            String policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
+                    + "style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'\">"
+                    + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
+            web.loadData(Base64.getEncoder().encodeToString((policy + file.text).getBytes(StandardCharsets.UTF_8)),
+                    "text/html;charset=utf-8", "base64");
+            fill(page, web);
+            dialog.setOnDismissListener(d -> { page.removeView(web); web.destroy(); });
+        } else {
+            ScrollView scroll = new ScrollView(this);
+            TextView body = text(file.text, 14, INK);
+            body.setTypeface(Typeface.MONOSPACE);
+            body.setTextIsSelectable(true);
+            scroll.addView(body);
+            fill(page, scroll);
+        }
+        dialog.setContentView(page);
+        dialog.show();
+    }
+
+    private void bottom() {
+        ListView list = thread;
+        list.post(() -> {
+            if (list == thread && list.getCount() > 0) list.setSelection(list.getCount() - 1);
+        });
+    }
+
+    private void history(boolean older, boolean refresh) {
+        if (busy || creating || (older && !more)) return;
+        String target = selected.optString("id");
+        String before = older ? messages.get(0).optString("id") : null;
+        String device = pc;
+        Relay client = relay;
+        fetch(() -> {
+            JSONObject page = cache.history(device, target, before, refresh, known -> client.history(target, before, known));
+            JSONArray items = page.getJSONArray("messages");
+            for (int i = 0; i < items.length(); i++) {
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                formatMessage(items.getJSONObject(i));
+            }
+            return page;
+        }, page -> {
+            JSONArray items = page.optJSONArray("messages");
+            boolean hasMore = page.optBoolean("more");
+            int start = older ? 0 : SessionTree.overlap(messages, items, hasMore);
+            if (!older && SessionTree.unchanged(messages, items, start) && (start > 0 || more == hasMore)) {
+                if (messages.isEmpty()) notice("暂无消息");
+                return;
+            }
+            int first = thread.getFirstVisiblePosition();
+            View top = thread.getChildAt(0);
+            int y = top == null ? 0 : top.getTop() - thread.getPaddingTop();
+            View last = thread.getChildAt(thread.getChildCount() - 1);
+            boolean follow = messages.isEmpty() || (thread.getLastVisiblePosition() == thread.getCount() - 1 &&
+                    last != null && last.getBottom() <= thread.getHeight() + dp(16));
+            int previous = thread.getCount();
+            if (!older) {
+                if (start > 0) hasMore = more;
+                messages.subList(start, messages.size()).clear();
+            }
+            for (int i = 0; i < items.length(); i++) messages.add(start + i, items.optJSONObject(i));
+            more = hasMore && !messages.isEmpty();
+            ((BaseAdapter) thread.getAdapter()).notifyDataSetChanged();
+            if (older) thread.setSelectionFromTop(first + thread.getCount() - previous, y);
+            else if (follow) bottom();
+            else thread.setSelectionFromTop(first, y);
+        });
+    }
+
+    private void send() {
+        String prompt = input.getText().toString();
+        if (prompt.trim().isEmpty()) { input.setError("请输入指令"); return; }
+        run(() -> {
+            JSONObject cmd = new JSONObject().put("op", creating ? "create" : "send")
+                    .put("target", selected.getString("id")).put("prompt", prompt);
+            if (creating && options != null) cmd.put("preferences", new JSONObject()
+                    .put("mode", options.optString("mode", "interactive"))
+                    .put("model", options.optString("model")).put("effort", options.optString("effort")));
+            return relay.execute(cmd).getString("receipt");
+        }, receipt -> {
+            if (input.getText().toString().equals(prompt)) input.setText("");
+            notice(receipt);
+            if (creating) { onBackPressed(); directory(true); }
+            else history(false, true);
+        });
+    }
+
+    private void parameters(boolean refresh) {
+        if (!refresh && options != null) { choices(); return; }
+        String target = selected.optString("id");
+        String op = creating ? "catalog" : "options";
+        String device = pc;
+        Relay client = relay;
+        fetch(() -> cache.load(device, op + ":" + target, refresh, () -> {
+            JSONObject result = client.execute(new JSONObject().put("op", op).put("target", target));
+            if (!result.has("models")) throw new Relay.Notice("请在电脑上打开目标 Session 并更新服务。");
+            return result;
+        }), result -> { options = result; choices(); });
+    }
+
+    private void choices() {
+        String[] fields = {"model", "effort", "mode"};
+        String[] labels = {"模型", "推理级别", "模式"};
+        String[] menu = {labels[0] + " · " + options.optString("model", "默认"),
+                labels[1] + " · " + options.optString("effort", "默认"),
+                labels[2] + " · " + options.optString("mode", "interactive"), "刷新可用选项"};
+        new AlertDialog.Builder(this).setItems(menu, (d, i) -> {
+            if (i == 3) { parameters(true); return; }
+            List<String> names = new ArrayList<>(), values = new ArrayList<>();
+            JSONArray models = options.optJSONArray("models");
+            if (i == 2) {
+                values.addAll(Arrays.asList("interactive", "plan", "autopilot"));
+                names.addAll(values);
+            } else for (int j = 0; j < models.length(); j++) {
+                JSONObject m = models.optJSONObject(j);
+                if (i == 0) {
+                    names.add(m.optString("name"));
+                    values.add(m.optString("id"));
+                } else if (m.optString("id").equals(options.optString("model"))) {
+                    JSONArray efforts = m.optJSONArray("efforts");
+                    for (int k = 0; k < efforts.length(); k++) {
+                        names.add(efforts.optString(k));
+                        values.add(efforts.optString(k));
+                    }
+                }
+            }
+            if (values.isEmpty()) { notice("无可用选项，请选择支持推理的模型。"); return; }
+            new AlertDialog.Builder(this).setTitle(labels[i]).setItems(names.toArray(new String[0]),
+                    (dialog, index) -> change(fields[i], values.get(index))).show();
+        }).show();
+    }
+
+    private void change(String field, String value) {
+        run(() -> {
+            if (creating) {
+                if ("model".equals(field)) options.remove("effort");
+                return options.put(field, value);
+            }
+            String target = selected.getString("id");
+            JSONObject result = relay.execute(new JSONObject().put("op", "configure").put("target", target)
+                    .put("field", field).put("value", value).put("expectedModel", options.optString("model")));
+            if (!result.has("models")) throw new Relay.Notice("deferred".equals(result.optString("unavailable"))
+                    ? "模型切换已排队，稍后请刷新选项。" : "请在桌面确认设置并刷新选项。");
+            cache.write(pc, "options:" + target, result);
+            return result;
+        }, result -> { options = result; choices(); });
+    }
+
+    private void manage(String id, JSONObject value) {
+        new AlertDialog.Builder(this).setTitle(value.optString("machine")).setMessage(value.optString("url"))
+                .setPositiveButton("重新登录 Azure", (d, i) -> signIn(value))
+                .setNeutralButton("移除电脑", (d, i) -> new AlertDialog.Builder(this)
+                        .setMessage("移除此电脑的登录信息和本地缓存？")
+                        .setPositiveButton("移除", (dialog, index) -> run(() -> {
+                            cache.clear(id);
+                            synchronized (clients) {
+                                JSONObject copy = new JSONObject(devices.toString());
+                                copy.remove(id);
+                                save(config, "device", new JSONObject().put("devices", copy));
+                                clients.remove(id);
+                                devices = copy;
+                            }
+                            return id;
+                        }, removed -> {
+                            states.remove(removed);
+                            checked.remove(removed);
+                            rendered.evictAll();
+                            if (id.equals(pc)) reset();
+                            drafts.keySet().removeIf(key -> key.startsWith(id + ":"));
+                            draw();
+                        })).setNegativeButton("取消", null).show()).show();
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (result != RESULT_OK || data == null || request != 2) return;
+        try {
+            JSONObject value = new JSONObject(data.getStringExtra("pairing"));
+            Relay candidate = new Relay(value);
+            new AlertDialog.Builder(this).setTitle("确认电脑和 Azure 应用")
+                    .setMessage(candidate.machine + "\n" + candidate.container + "\nTenant: " + value.getString("tenantId")
+                            + "\nClient ID: " + value.getString("clientId") + "\n请与自己的电脑核对后再登录。")
+                    .setPositiveButton("登录 Azure", (dialog, which) -> signIn(value))
+                    .setNegativeButton("取消", null).show();
+        } catch (Exception e) { notice("无效的配对二维码，请检查电脑端版本。"); }
+    }
+
+    private void signIn(JSONObject value) {
+        run(() -> {
+            Relay candidate = new Relay(value);
+            String url = candidate.login.authorize();
+            save(loginFile, "login", candidate.login.pendingLogin().put("pairing", value));
+            return url;
+        }, url -> {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+            catch (android.content.ActivityNotFoundException e) {
+                loginFile.delete();
+                notice("无法打开 Azure 登录，请检查系统浏览器。");
+            }
+        });
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -201,45 +959,22 @@ public final class MainActivity extends Activity {
         if (uri == null || !uri.isHierarchical() || !"dev.mobile.relay".equals(uri.getScheme())
                 || !"auth".equals(uri.getEncodedAuthority()) || !("".equals(uri.getPath()) || "/".equals(uri.getPath()))
                 || !loginFile.getBaseFile().exists()) {
-            if (relay == null && config.getBaseFile().exists()) load();
-            else update(false, "没有匹配的登录请求，请重新发起 Azure 登录。");
+            notice("没有匹配的登录请求，请重新发起 Azure 登录。");
             return;
         }
-        machine.setText("正在验证 Azure 登录…");
-        update(true, "正在处理浏览器返回的登录结果…");
-        worker.execute(() -> {
-            String failure = "无法读取登录请求，请重新发起 Azure 登录。";
-            try {
-                JSONObject saved = read(loginFile, "login");
-                JSONObject value = saved.getJSONObject("pairing");
-                Relay next = new Relay(value);
-                next.login.resumeLogin(saved, uri.getQueryParameter("state"));
-                loginFile.delete();
-                failure = "Azure 登录请求失败，请检查网络并重新登录。";
-                next.login.complete(uri.getQueryParameter("state"), uri.getQueryParameter("code"));
-                boolean switching = saved.getBoolean("switching");
-                if (switching) {
-                    failure = "新电脑连接失败，已保留原配对。";
-                    runOnUiThread(() -> machine.setText("正在验证新电脑 · " + next.machine));
-                } else {
-                    failure = "Azure 已登录，但无法保存配对，请检查手机存储空间和系统密钥库。";
-                }
-                JSONObject result = next.savePairing(switching, store(value));
-                runOnUiThread(() -> connected(value, next, result));
-            } catch (Exception e) {
-                String message = e instanceof Relay.Notice ? e.getMessage() : failure;
-                runOnUiThread(() -> {
-                    if (isDestroyed()) return;
-                    if (relay == null && config.getBaseFile().exists()) {
-                        load();
-                        new AlertDialog.Builder(this).setTitle("未更改原配对").setMessage(message)
-                                .setPositiveButton("关闭", null).show();
-                    } else {
-                        machine.setText(relay == null ? "配对未完成" : "已配对 · " + relay.machine);
-                        update(false, message);
-                    }
-                });
-            }
+        run(() -> {
+            JSONObject saved = read(loginFile, "login");
+            JSONObject value = saved.getJSONObject("pairing");
+            Relay next = new Relay(value);
+            next.login.resumeLogin(saved, uri.getQueryParameter("state"));
+            loginFile.delete();
+            next.login.complete(uri.getQueryParameter("state"), uri.getQueryParameter("code"));
+            next.login.persist(token -> saveClient(value, next, token, false), store(value, next));
+            return new AbstractMap.SimpleImmutableEntry<>(LocalData.id(value), next);
+        }, result -> {
+            settings = false;
+            notice("已配对");
+            connected(result.getKey(), result.getValue());
         });
     }
 
@@ -253,8 +988,20 @@ public final class MainActivity extends Activity {
         return generator.generateKey();
     }
 
-    private AzureLogin.Store store(JSONObject value) {
-        return token -> save(config, "device", new JSONObject().put("pairing", value).put("refresh", token));
+    private AzureLogin.Store store(JSONObject value, Relay client) {
+        return token -> saveClient(value, client, token, true);
+    }
+
+    private void saveClient(JSONObject value, Relay client, String token, boolean requireExisting) throws Exception {
+        String id = LocalData.id(value);
+        synchronized (clients) {
+            if (requireExisting && clients.get(id) != client) throw new Relay.Notice("配对已更改。");
+            JSONObject copy = new JSONObject(devices.toString());
+            copy.put(id, new JSONObject().put("pairing", value).put("refresh", token));
+            save(config, "device", new JSONObject().put("devices", copy));
+            clients.put(id, client);
+            devices = copy;
+        }
     }
 
     private void save(AtomicFile file, String purpose, JSONObject value) throws Exception {
@@ -274,240 +1021,8 @@ public final class MainActivity extends Activity {
         return new JSONObject(new String(bytes, StandardCharsets.UTF_8));
     }
 
-    private void connected(JSONObject value, Relay next, JSONObject result) {
-        if (isDestroyed()) return;
-        pairing = value;
-        relay = next;
-        machine.setText("已配对 · " + next.machine);
-        rows.removeAllViews();
-        projects = new JSONArray();
-        if (result == null) submit("list", null, null);
-        else render(result.optJSONArray("sessions"), result.optJSONArray("projects"));
-    }
-
-    private void load() {
-        update(true, "正在读取配对信息…");
-        worker.execute(() -> {
-            try {
-                JSONObject saved = read(config, "device");
-                if (!saved.has("pairing")) {
-                    config.delete();
-                    throw new Relay.Notice("旧配对已停用，请升级电脑服务后重新扫码登录 Azure。");
-                }
-                JSONObject value = saved.getJSONObject("pairing");
-                Relay next = new Relay(value);
-                next.login.restore(saved.getString("refresh"), store(value));
-                runOnUiThread(() -> connected(value, next, null));
-            } catch (Exception e) {
-                String message = e instanceof Relay.Notice ? e.getMessage() : "配对失败，请检查二维码、桌面服务和网络。";
-                runOnUiThread(() -> update(false, message));
-            }
-        });
-    }
-
-    private void chooseProject() {
-        String[] names = new String[projects.length()];
-        for (int i = 0; i < names.length; i++) names[i] = label(projects.optJSONObject(i));
-        new AlertDialog.Builder(this).setTitle("选择 Project").setItems(names,
-                (dialog, i) -> compose("create", projects.optJSONObject(i))).show();
-    }
-
-    private String label(JSONObject item) {
-        String id = item.optString("id");
-        return item.optString("name") + "  ·  " + id.substring(0, Math.min(8, id.length()));
-    }
-
-    private void compose(String op, JSONObject item) {
-        if (busy) return;
-        EditText prompt = new EditText(this);
-        prompt.setHint("输入给 Copilot 的指令");
-        prompt.setMinLines(4);
-        prompt.setMaxLines(9);
-        prompt.setGravity(Gravity.TOP);
-        prompt.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8000)});
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(label(item)).setView(prompt)
-                .setNegativeButton("取消", null).setPositiveButton(op.equals("send") ? "发送" : "创建并发送", null).create();
-        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String message = prompt.getText().toString();
-            if (message.trim().isEmpty()) { prompt.setError("请输入指令"); return; }
-            dialog.dismiss();
-            submit(op, item.optString("id"), message);
-        });
-    }
-
-    private void submit(String op, String target, String prompt) {
-        update(true, op.equals("list") ? "正在获取 Session 列表，等待电脑响应…" : "正在等待桌面 App 回执…");
-        worker.execute(() -> {
-            try {
-                JSONObject result = relay.execute(new JSONObject().put("op", op).put("target", target).put("prompt", prompt));
-                if (op.equals("list")) {
-                    JSONArray sessions = result.getJSONArray("sessions");
-                    JSONArray available = result.getJSONArray("projects");
-                    runOnUiThread(() -> render(sessions, available));
-                } else {
-                    String receipt = result.getString("receipt");
-                    runOnUiThread(() -> {
-                        if (isDestroyed()) return;
-                        update(false, selected == null ? "已收到桌面回执。点击刷新查看最新列表。" : "已收到桌面回执。点击刷新查看最新回答。");
-                        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("桌面回执").setMessage(receipt)
-                                .setPositiveButton("关闭", null).create();
-                        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-                        dialog.show();
-                    });
-                }
-            } catch (Exception e) {
-                String message = e instanceof Relay.Notice ? e.getMessage() : "通信或解密失败，请检查网络、配对和桌面状态。重发前请核对。";
-                runOnUiThread(() -> update(false, message));
-            }
-        });
-    }
-
-    private void render(JSONArray sessions, JSONArray available) {
-        this.sessions = sessions;
-        projects = available;
-        rows.removeAllViews();
-        SessionTree.build(sessions).forEach((id, group) -> {
-            String key = "project:" + id;
-            TextView header = text((collapsed.contains(key) ? "▸  " : "▾  ") + group.name + "   ·   " + group.count, 16, BLUE);
-            header.setTypeface(Typeface.DEFAULT_BOLD);
-            header.setPadding(dp(8), dp(14), dp(8), dp(14));
-            header.setOnClickListener(v -> toggle(key));
-            rows.addView(header);
-            if (!collapsed.contains(key)) for (SessionTree.Row row : group.roots) addSession(row, 0);
-        });
-        update(false, sessions.length() + " 个 Session · " + projects.length() + " 个 Project");
-    }
-
-    private void toggle(String key) {
-        if (busy) return;
-        if (!collapsed.add(key)) collapsed.remove(key);
-        render(sessions, projects);
-    }
-
-    private void addSession(SessionTree.Row entry, int depth) {
-        JSONObject item = entry.item;
-        String id = item.optString("id");
-        LinearLayout row = new LinearLayout(this);
-        row.setBackgroundColor(0xffffffff);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(8 + Math.min(depth, 6) * 16), dp(2), dp(10), dp(2));
-        if (!entry.children.isEmpty()) {
-            TextView arrow = text(collapsed.contains(id) ? "▸" : "▾", 20, BLUE);
-            arrow.setGravity(Gravity.CENTER);
-            arrow.setContentDescription("展开或折叠子 Session");
-            arrow.setOnClickListener(v -> toggle(id));
-            row.addView(arrow, dp(44), dp(48));
-        }
-        TextView name = text((depth > 0 ? "└  " : "") + item.optString("name") +
-                (item.optBoolean("host") ? "  ·  只读" : ""), 16, INK);
-        name.setMinHeight(dp(48));
-        name.setGravity(Gravity.CENTER_VERTICAL);
-        name.setOnClickListener(v -> {
-            if (busy) return;
-            treeY = scroll.getScrollY();
-            selected = item;
-            title.setText(item.optString("name"));
-            title.setTextSize(20);
-            title.setMaxLines(2);
-            connect.setText("返回");
-            create.setText(item.optBoolean("host") ? "只读" : "发送指令");
-            rows.removeAllViews();
-            loadHistory(false);
-        });
-        row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-        rows.addView(row);
-        if (!collapsed.contains(id)) for (SessionTree.Row child : entry.children) addSession(child, depth + 1);
-    }
-
-    @Override public void onBackPressed() {
-        if (selected == null) super.onBackPressed();
-        else if (!busy) closeSession();
-    }
-
-    private void closeSession() {
-        selected = null;
-        messages.clear();
-        more = false;
-        title.setText("Sessions");
-        title.setTextSize(30);
-        connect.setText("配对电脑");
-        create.setText("新建 Session");
-        render(sessions, projects);
-        scroll.post(() -> scroll.scrollTo(0, treeY));
-    }
-
-    private void loadHistory(boolean older) {
-        if (busy || selected == null || (older && !more)) return;
-        String target = selected.optString("id");
-        String before = older ? messages.get(0).optString("id") : null;
-        update(true, older ? "正在加载更早的消息…" : "正在获取最新消息…");
-        worker.execute(() -> {
-            try {
-                JSONObject page = relay.history(target, before);
-                JSONArray items = page.getJSONArray("messages");
-                boolean hasMore = page.getBoolean("more");
-                runOnUiThread(() -> {
-                    if (!isDestroyed()) showHistory(items, older, hasMore);
-                });
-            } catch (Exception e) {
-                String message = e instanceof Relay.Notice ? e.getMessage() : "获取对话失败，请检查网络、电脑服务版本和配对。";
-                runOnUiThread(() -> update(false, message));
-            }
-        });
-    }
-
-    private View messageView(JSONObject message) {
-        boolean user = "user".equals(message.optString("role"));
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(14), dp(8), dp(14), dp(12));
-        card.setBackgroundColor(user ? 0xffe4efff : 0xffffffff);
-        TextView author = text(user ? "你" : "Copilot", 13, user ? BLUE : MUTED);
-        author.setTypeface(Typeface.DEFAULT_BOLD);
-        card.addView(author);
-        TextView body = text("", 16, INK);
-        body.setText(Markdown.render(message.optString("text")));
-        body.setTextIsSelectable(true);
-        body.setLineSpacing(dp(3), 1);
-        card.addView(body);
-        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
-        layout.bottomMargin = dp(10);
-        card.setLayoutParams(layout);
-        return card;
-    }
-
-    private void showHistory(JSONArray items, boolean older, boolean hasMore) {
-        int previousHeight = rows.getHeight(), previousY = scroll.getScrollY();
-        int start = older ? 0 : SessionTree.overlap(messages, items, hasMore);
-        if (!older && SessionTree.unchanged(messages, items, start) && (start > 0 || more == hasMore)) {
-            update(false, messages.isEmpty() ? "此 Session 暂无对话" : "已是最新 · " + messages.size() + " 条消息");
-            return;
-        }
-        if (more) rows.removeViewAt(0);
-        if (!older) {
-            hasMore = start > 0 ? more : hasMore;
-            rows.removeViews(start, rows.getChildCount() - start);
-            messages.subList(start, messages.size()).clear();
-        }
-        for (int i = 0; i < items.length(); i++) {
-            JSONObject message = items.optJSONObject(i);
-            messages.add(start + i, message);
-            rows.addView(messageView(message), start + i);
-        }
-        showOlderButton(hasMore);
-        update(false, messages.isEmpty() ? "此 Session 暂无对话" :
-                "已加载 " + messages.size() + " 条消息" + (more ? " · 上滑查看更早消息" : " · 已到开头"));
-        scroll.post(() -> scroll.scrollTo(0, older ? previousY + rows.getHeight() - previousHeight : rows.getHeight()));
-    }
-
-    private void showOlderButton(boolean hasMore) {
-        more = hasMore && !messages.isEmpty();
-        if (more) rows.addView(button("加载更早的消息", v -> loadHistory(true)), 0);
-    }
-
     @Override protected void onDestroy() {
+        monitor.shutdownNow();
         worker.shutdownNow();
         super.onDestroy();
     }

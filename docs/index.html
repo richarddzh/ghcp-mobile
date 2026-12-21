@@ -35,11 +35,12 @@ footer{padding-bottom:30px;color:#546277;font-size:14px}
 <body>
 <header><div>
 <small>COPILOT MOBILE RELAY &nbsp; / &nbsp; WINDOWS + ANDROID</small>
-<h1>安装与配置指南 · v0.1.6</h1>
+<h1>安装与配置指南 · v0.1.7</h1>
 <p>在 Windows 上运行 GitHub Copilot App，用 Android 浏览 Session、发送指令或新建 Session。两端通过同一个 Azure Blob container 收发加密消息，电脑无需公网 IP 或开放端口。</p>
-<a href="https://github.com/richarddzh/ghcp-mobile/releases/download/v0.1.6/ghcp-mobile-relay.apk">下载 Android APK · v0.1.6</a>
-<a href="https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.6">v0.1.6 校验文件</a>
+<a href="https://github.com/richarddzh/ghcp-mobile/releases/download/v0.1.7/ghcp-mobile-relay.apk">下载 Android APK · v0.1.7</a>
+<a href="https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.7">v0.1.7 校验文件</a>
 <a href="https://github.com/richarddzh/ghcp-mobile/releases/latest">最新 Release</a>
+<a href="requirements.html">功能与 UI 需求</a>
 <a href="https://github.com/richarddzh/ghcp-mobile">源代码</a>
 </div></header>
 <main>
@@ -105,11 +106,11 @@ Set-Location .\ghcp-mobile</code></pre>
 <section id="phone">
 <h2>05　安装 APK 与配对</h2>
 <ol>
-<li>打开 <a href="https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.6">GitHub Release v0.1.6</a>，从同一版本的 Assets 下载 <code>ghcp-mobile-relay.apk</code> 和 <code>ghcp-mobile-relay.apk.sha256</code>。可在 Windows 下载目录中运行下面的校验命令。</li>
+<li>打开 <a href="https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.7">GitHub Release v0.1.7</a>，从同一版本的 Assets 下载 <code>ghcp-mobile-relay.apk</code> 和 <code>ghcp-mobile-relay.apk.sha256</code>。可在 Windows 下载目录中运行下面的校验命令。</li>
 <li>在手机打开 APK，按 Android 提示允许安装，安装后可关闭该权限。以前安装过 debug 包时，需先卸载。</li>
 <li>首次使用第 04 步显示的二维码。若需再次显示，另开 Windows Terminal，在仓库根目录运行：<pre><code>node .\desktop\install.mjs qr</code></pre>若首次窗口过窄导致服务没启动，放大窗口后用 <code>node .\desktop\install.mjs start --pair</code>。</li>
-<li>看到 Connected runtimes 后，打开 Copilot Relay，点击「配对电脑」，允许相机权限并扫码。核对电脑名、container、Tenant 和 Client ID，点击「登录 Azure」。在系统浏览器选择有权限的账号，确认应用名称和访问权限，完成登录后返回客户端。</li>
-<li>首次 Azure 登录成功后，手机用 Android Keystore 加密保存配置和 refresh token，显示「已配对 · 电脑名」，随后获取 Session 列表。重新打开无需扫码。更换电脑时，新电脑成功返回列表后才替换原配置。请保留运行服务的终端，避免共享屏幕。</li>
+<li>看到 Connected runtimes 后，打开 Copilot Relay，点电脑列表右上角的齿轮，进入设置，点扫码图标。允许相机权限，扫码后核对电脑名、container、Tenant 和 Client ID，点击「登录 Azure」。在系统浏览器选择有权限的账号，确认应用名称和访问权限，完成登录后返回客户端。</li>
+<li>首次登录后，手机使用 Android Keystore 加密保存每台电脑的配置和 refresh token，再获取目录。添加另一台电脑时，在那台电脑上独立运行安装步骤，使用独立的 container，再从设置扫码。切换电脑或 Session 不需要重新配对。请保留运行服务的终端，避免共享屏幕。</li>
 </ol>
 <aside>二维码不含 Azure token，但含远程控制密钥。只扫描自己的电脑，勿截图、录屏或发送给他人。重新显示二维码不会撤销旧码。</aside>
 <pre><code>$apk = Join-Path $HOME 'Downloads\ghcp-mobile-relay.apk'
@@ -123,29 +124,33 @@ if ((Get-FileHash $apk -Algorithm SHA256).Hash -ne $expected) {
 </section>
 <section id="check">
 <h2>06　验证连接</h2>
+<p><b>电脑状态：</b>点电脑名或对话标题旁的圆点查看详情。绿色表示收到近期心跳且 Copilot 已接入；点「检测响应」收到成功回执才确认 App 此刻能响应。橙色表示服务在运行但还没有接入 Copilot。红色表示心跳超过 90 秒或检测失败。灰色表示缺少心跳或手机无法读取，请检查电脑服务版本、两端时间、网络和 Azure 权限。检测不发送聊天消息。</p>
+<p><b>刷新期间：</b>可以继续阅读、打字、返回或切换对话。点击「正在读取」可以取消本次等待。已经写入 Storage 的请求仍可能由电脑处理；如果提示上一条请求尚未取走，稍后再试。</p>
 <ol>
-<li>手机切换到蜂窝网络，点击「刷新」。展开 Project，按桌面返回的父子关系浏览 Session。点击对话名称查看最近的消息，向上滚到顶部或点击「加载更早的消息」。</li>
-<li>只打开一个本地测试 Session，确认服务显示 <code>Connected runtimes: 1</code>。在手机上打开同一条对话，点击「发送指令」，输入「只回复 OK，不修改文件」。收到回执后刷新对话，检查指令是否只出现一次。</li>
-<li>点击「新建 Session」，选择测试 Project，输入首条指令。收到回执后刷新列表，确认新 Session 和首条 prompt 正确。</li>
+<li>手机切换到蜂窝网络，选择电脑 → Project → Session。点击箭头展开子对话。窗口宽度达到 720 dp 时，左侧显示目录树，右侧显示对话。顶部只显示当前名称和操作图标，长按图标可查看说明。</li>
+<li>只打开一个本地测试 Session，确认服务显示 <code>Connected runtimes: 1</code>。在手机上打开同一条对话，在底部输入「只回复 OK，不修改文件」，点上箭头发送。收到回执后点右上角刷新图标查看回答，检查指令是否只出现一次。</li>
+<li>进入测试 Project，点顶部的加号新建 Session。输入首条指令并发送，收到回执后目录更新。</li>
 </ol>
-<p>收到回执后，点击对话页的「刷新」查看最新回答。列表不传正文，打开对话才加载最近最多 12 条消息，手机渲染 Markdown。云端、远程或电脑上缺少本地记录的对话可能列出但无法查看历史。审批仍在桌面进行。已有 Session 保留原有权限，新建 Session 使用 interactive 模式。</p>
+<p><b>缓存与刷新：</b>目录不传正文。首次打开对话加载最近最多 12 条消息，向上滚到顶部加载更早的消息。目录、历史页、模型选项和文件预览保存在手机的加密缓存中（合计 32 MiB）。重新打开时命中缓存就直接显示，不检查电脑是否有更新。点对应页面的刷新图标获取变化；发送后自动读取一次最新页。电脑还在生成回答时，稍后再点刷新。缓存被系统或容量限制清理后才需要重新下载。云端、远程或电脑上缺少本地记录的对话可能列出但无法查看历史。</p>
+<p><b>聊天参数：</b>点输入框左侧的滑杆图标选择模型、推理级别和模式（interactive、plan、autopilot）。新建默认 interactive。已有 Session 需要在电脑上打开并接入新版 extension 才能修改；选择后直接影响桌面 Session。切换模型可能排队或需要桌面确认。电脑上改过设置后，在菜单点「刷新可用选项」。审批仍在桌面进行。</p>
+<p><b>文件预览：</b>点 Copilot 回复中的本地 Markdown 链接，如 <code>[报告](report.html)</code>。电脑只读取该 Session 的 <code>files</code> 目录和记录的工作目录内的普通文件。支持 UTF-8 文本和常见源码、PNG/JPEG/GIF/WebP 图片及静态 HTML，单文件最大 3 MiB。网页禁用脚本、外部网络和本地资源访问，建议生成内嵌样式和图片的单文件 HTML。预览页可单独刷新。不要在对话中链接含凭据或其他敏感信息的文件。</p>
 <p><b>继续电脑上的 Autopilot 任务：</b>只需保留原来的本地对话。比如电脑正在修复登录问题，手机可以在这条对话里追加「也检查一下登录过期的情况」。指令直接交给这条对话，保留原来的模式和权限。正在执行的命令不会因此被强制停止。若仍显示只读，请按下一节更新电脑服务和 extension，重启桌面 App，再返回手机刷新列表。</p>
 </section>
 <section id="manage">
 <h2>07　续期、更新和停用</h2>
-<p><b>登录过期：</b>两端自动更新 access token。若要求交互登录，电脑运行 <code>az login</code>，手机点击「配对电脑 → 重新登录 Azure」。正常续期不需要重新扫码。</p>
+<p><b>登录过期：</b>两端自动更新 access token。若要求交互登录，电脑运行 <code>az login</code>，手机点击「设置 → 电脑名 → 重新登录 Azure」。正常续期不需要重新扫码。</p>
 <p><b>版本更新：</b>手机从 Releases 下载新版签名 APK 覆盖安装。已使用 Azure 登录的电脑按 Ctrl+C 停止服务，在仓库根目录执行：</p>
 <pre><code>git pull --ff-only
 node .\desktop\install.mjs update</code></pre>
 <p>完全退出并重启 Copilot App，再执行 <code>node .\desktop\install.mjs start</code>。无需重新扫码。仅需轮换密钥时使用 <code>.\setup.ps1 -Rotate</code>，这会新建 container 和配对 key，需要重新扫码并清理旧 container。</p>
-<p>持续轮询每天约 28,800 次空闲读取。可设置 lifecycle rule 清理 <code>replies/</code> 下超过 1 天的回执。<code>messages/</code> 保存看过的加密消息，内容不变时复用；按需要设置保留期限，过期后再次查看可能需要重新上传。</p>
-<p><b>停用或遗失设备：</b>立即停止服务，联系管理员撤销相关账号登录和数据访问权限，重新启用前轮换配对 key。手机「移除本机配对和登录」清除本地凭据，不退出系统浏览器。彻底卸载时退出 App，删除第 04 步的两个 mobile-relay 目录，并核对后清理专用 container 和不再使用的应用注册。</p>
+<p>持续轮询每天约 28,800 次空闲读取。服务运行时约每 30 秒写一次心跳，手机在前台按需读取。可设置 lifecycle rule 清理 <code>replies/</code> 下超过 1 天的回执。<code>messages/</code> 和 <code>files/</code> 分别保存看过的加密消息和预览，内容不变时复用；按需要设置保留期限，过期后再次查看可能需要重新上传。</p>
+<p><b>停用或遗失设备：</b>立即停止服务，联系管理员撤销相关账号登录和数据访问权限，重新启用前轮换配对 key。手机「设置 → 电脑名 → 移除电脑」清除该电脑的本地凭据和缓存，不退出系统浏览器。彻底卸载时退出 App，删除第 04 步的两个 mobile-relay 目录，并核对后清理专用 container 和不再使用的应用注册。</p>
 </section>
 <section id="help">
 <h2>08　故障排查</h2>
 <dl>
 <dt>登录后仍显示「尚未配对」或没有 Session 列表</dt>
-<dd>请覆盖安装最新版 APK。若显示「等待 Azure 登录」，请在 15 分钟内完成登录，并允许浏览器打开 Copilot Relay。若显示「配对未完成」，按下方错误提示重试。若已显示「已配对」，说明手机已保存配置。此时检查电脑端是否显示 Connected runtimes，再点击「刷新」。Storage 403 需检查手机账号的数据权限。</dd>
+<dd>请覆盖安装最新版 APK。在 15 分钟内完成登录，并允许浏览器打开 Copilot Relay。电脑名称出现在设置中说明手机已保存配置。此时检查电脑端是否显示 Connected runtimes，再点击目录的刷新图标。Storage 403 需检查手机账号的数据权限。</dd>
 <dt>一直显示 Waiting for Copilot App</dt>
 <dd>确认使用同一 Windows 用户，重启 App 并在普通本地 Session 发一条消息。检查用户级 mobile-relay extension 是否获准加载。纯 CLI 不能提供桌面 tools。</dd>
 <dt>提示 Already configured 或 Relay already running</dt>

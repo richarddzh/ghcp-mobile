@@ -64,7 +64,50 @@ async function list(session, name) {
   return rows;
 }
 
-export async function dispatch(session, { op, target, prompt }) {
+const modes = ['interactive', 'plan', 'autopilot'];
+
+async function catalog(session) {
+  const model = session.rpc.model;
+  const { list } = await model.list();
+  const policy = await model.getSelectionPolicy();
+  return list.filter(item => typeof item.id === 'string').map(item => {
+    const rule = policy.models.find(p => p.modelId === item.id && (!p.providerId || p.providerId === item.provider?.id));
+    return { id: item.id, name: item.name || item.id,
+      efforts: rule?.reasoningEfforts ?? item.supportedReasoningEfforts ?? [],
+      disabled: rule?.needsEnablement || item.policy?.state === 'disabled' };
+  }).filter(item => !item.disabled);
+}
+
+async function options(session, models) {
+  const current = await session.rpc.model.getCurrent();
+  return { models, model: current.modelId, effort: current.reasoningEffort, mode: await session.rpc.mode.get() };
+}
+
+async function configure(session, { op, field, value, expectedModel }) {
+  const models = await catalog(session);
+  if (op === 'options') return options(session, models);
+  if (typeof value !== 'string' || !value) throw Error('Invalid setting');
+  if (field === 'mode' && modes.includes(value)) {
+    await session.rpc.mode.set({ mode: value });
+  } else if (field === 'model' && models.some(m => m.id === value)) {
+    const change = await session.rpc.model.switchTo({ modelId: value, reasoningEffort: null });
+    if (change.deferred) return { unavailable: 'deferred' };
+    if (change.confirmation || change.persistenceError) return { unavailable: 'desktop' };
+  } else if (field === 'effort' && models.some(m => m.id === expectedModel && m.efforts.includes(value))) {
+    if ((await session.rpc.model.getCurrent()).modelId !== expectedModel) throw Error('Model changed');
+    await session.rpc.model.setReasoningEffort({ reasoningEffort: value });
+  } else throw Error('Unsupported setting');
+  const result = await options(session, models);
+  if (result[field] !== value) return { unavailable: 'desktop' };
+  return result;
+}
+
+export async function dispatch(session, cmd) {
+  const { op, target, prompt } = cmd;
+  if (op === 'ping') {
+    await list(session, 'list_sessions_and_chats');
+    return { pong: true };
+  }
   if (op === 'list') {
     const sessions = await list(session, 'list_sessions_and_chats');
     const projects = await list(session, 'list_repositories');
@@ -75,10 +118,15 @@ export async function dispatch(session, { op, target, prompt }) {
       projects: projects.map(({ id, name }) => ({ id, name: name || id }))
     };
   }
-  if (op === 'history') {
+  if (op === 'history' || op === 'preview') {
     return { visible: typeof target === 'string' &&
       (await list(session, 'list_sessions_and_chats')).some(row => row.id === target) };
   }
+  if (op === 'catalog' && (await list(session, 'list_repositories')).some(row => row.id === target))
+    return { models: await catalog(session) };
+  if (['options', 'configure'].includes(op) && target === session.sessionId &&
+      (await list(session, 'list_sessions_and_chats')).some(row => row.id === target))
+    return configure(session, cmd);
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000 || typeof target !== 'string')
     throw Error('Invalid prompt or target');
   if (op === 'send' && (await list(session, 'list_sessions_and_chats')).some(row => row.id === target)) {
@@ -90,11 +138,34 @@ export async function dispatch(session, { op, target, prompt }) {
     return { receipt: await call(session, 'send_session_message', { session_id: target, message: prompt }) };
   }
   if (op === 'create' && (await list(session, 'list_repositories')).some(row => row.id === target)) {
+    const kickoff = { prompt, mode: 'interactive' };
+    if (cmd.preferences) {
+      const { mode, model, effort } = cmd.preferences;
+      if (!modes.includes(mode)) throw Error('Invalid mode');
+      kickoff.mode = mode;
+      if (model || effort) {
+        const entry = (await catalog(session)).find(m => m.id === model);
+        if (!entry || (effort && !entry.efforts.includes(effort))) throw Error('Invalid model or effort');
+        kickoff.model = model;
+        if (effort) kickoff.reasoning_effort = effort;
+      }
+    }
     return { receipt: await call(session, 'create_session', {
-      project_id: target, kickoff: { prompt, mode: 'interactive' }, coordinate_with_creator: false
+      project_id: target, kickoff, coordinate_with_creator: false
     }) };
   }
   throw Error('Unsupported operation or target');
+}
+
+export function heartbeat(blob, key, now = Date.now) {
+  let previous, last;
+  return async connected => {
+    const time = now();
+    if (connected === previous && time >= last && time - last < 30000) return;
+    await blob('PUT', 'health', seal(key, 'health', { time, connected }));
+    previous = connected;
+    last = time;
+  };
 }
 
 export async function poll(blob, key, execute, now = Date.now) {

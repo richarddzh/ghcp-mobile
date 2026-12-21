@@ -5,10 +5,59 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { dispatch, open, poll, seal, storage } from '../desktop/relay.mjs';
+import { dispatch, open, poll, seal, storage, heartbeat } from '../desktop/relay.mjs';
 import { attach, pipeName, serve } from '../desktop/bridge.mjs';
-import { historyPage, publishPage } from '../desktop/history.mjs';
+import { historyPage, publishPage, publishPreview } from '../desktop/history.mjs';
+import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
+
+test('encrypted heartbeat tracks runtime changes and ping verifies App responsiveness without returning sessions', async () => {
+  const f = fixture();
+  let time = 1000;
+  const report = heartbeat(f.blob, f.key, () => time);
+  const read = () => open(f.key, 'health', f.files.get('health').data);
+  await report(false);
+  assert.deepEqual(read(), { time, connected: false });
+  time += 1000;
+  await report(true);
+  assert.deepEqual(read(), { time, connected: true });
+  time += 29000;
+  await report(true);
+  assert.equal(read().time, 2000);
+  time += 1000;
+  await report(true);
+  assert.equal(read().time, time);
+  assert.deepEqual(await dispatch(f.session, { op: 'ping' }), { pong: true });
+  f.session.rpc.tools.execute = () => { throw Error('App unavailable'); };
+  await assert.rejects(dispatch(f.session, { op: 'ping' }));
+});
+
+test('settings target only the active session and honor model policy', async () => {
+  const { session, calls } = fixture();
+  const current = { modelId: 'm', reasoningEffort: 'low' };
+  let mode = 'interactive';
+  session.rpc.mode = { get: () => mode, set: args => { mode = args.mode; } };
+  session.rpc.model = {
+    list: () => ({ list: [{ id: 'm' }, { id: 'n' }, { id: 'disabled' }] }),
+    getSelectionPolicy: () => ({ models: [{ modelId: 'm', reasoningEfforts: ['low', 'high'] },
+      { modelId: 'disabled', needsEnablement: true }] }),
+    getCurrent: () => current,
+    setReasoningEffort: args => { current.reasoningEffort = args.reasoningEffort; },
+    switchTo: args => Object.assign(current, args)
+  };
+  const change = (field, value) => dispatch(session, { op: 'configure', target: 'host', field, value, expectedModel: 'm' });
+  await assert.rejects(dispatch(session, { op: 'options', target: 'other' }));
+  await assert.rejects(change('mode', 'other'));
+  await assert.rejects(change('model', 'disabled'));
+  await assert.rejects(change('effort', 'max'));
+  assert.equal((await change('mode', 'autopilot')).mode, 'autopilot');
+  assert.equal((await change('effort', 'high')).effort, 'high');
+  assert.equal((await change('model', 'n')).model, 'n');
+  await assert.rejects(change('effort', 'low'));
+  await dispatch(session, { op: 'create', target: 'p', prompt: 'hello',
+    preferences: { mode: 'plan', model: 'm', effort: 'high' } });
+  assert.deepEqual(calls.at(-1)[1].kickoff, { prompt: 'hello', mode: 'plan', model: 'm', reasoning_effort: 'high' });
+});
 
 function fixture() {
   const key = randomBytes(32);
@@ -97,6 +146,46 @@ test('list projects and sessions without uploading local paths', async () => {
   assert.ok(!JSON.stringify(result).includes('private'));
   assert.equal((await dispatch(f.session, { op: 'history', target: 'host' })).visible, true);
   assert.equal((await dispatch(f.session, { op: 'history', target: 'unknown' })).visible, false);
+});
+
+test('preview only serves a visible assistant link within its session workspace and reuses encrypted files', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'relay-preview-'));
+  t.after(() => rmSync(root, { recursive: true }));
+  const target = randomUUID(), message = randomUUID(), user = randomUUID();
+  const cwd = join(root, 'workspace'), files = join(root, target, 'files');
+  mkdirSync(cwd);
+  mkdirSync(files, { recursive: true });
+  writeFileSync(join(cwd, 'note.txt'), '你好');
+  writeFileSync(join(cwd, 'secret.txt'), 'not linked');
+  writeFileSync(join(cwd, 'config.json'), '{}');
+  writeFileSync(join(cwd, 'big.txt'), Buffer.alloc(3 * 1024 * 1024 + 1));
+  writeFileSync(join(root, 'outside.txt'), 'outside');
+  writeFileSync(join(files, 'image.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  const html = join(files, 'my page.html');
+  writeFileSync(html, '<h1>report</h1>');
+  const url = pathToFileURL(html).href;
+  const links = ['note.txt', 'image.png', url, '../outside.txt', 'config.json', 'big.txt'];
+  writeFileSync(join(root, target, 'events.jsonl'), [
+    { type: 'session.start', data: { context: { cwd } } },
+    { id: user, type: 'user.message', data: { content: '[secret](secret.txt)' } },
+    { id: message, type: 'assistant.message', data: { content: links.map(l => `[file](${l})`).join('\n') } }
+  ].map(e => JSON.stringify(e)).join('\n'));
+  const f = fixture();
+  assert.equal((await dispatch(f.session, { op: 'preview', target: 'unknown' })).visible, false);
+  const get = (link, extra) => publishPreview(f.blob, f.key, seal, { target, message, link, ...extra }, root);
+  for (const [link, kind] of [['note.txt', 'text'], ['image.png', 'image'], [url, 'html']]) {
+    const { ref } = await get(link);
+    const path = `files/${ref}`;
+    const preview = open(f.key, path, f.files.get(path).data);
+    assert.equal(preview.kind, kind);
+    if (kind === 'text') assert.equal(Buffer.from(preview.data, 'base64').toString(), '你好');
+    await publishPreview(() => assert.fail('cache hit should not touch storage'), f.key, seal,
+      { target, message, link, cached: ref }, root);
+  }
+  for (const link of ['secret.txt', '../outside.txt', 'config.json', 'big.txt'])
+    assert.equal((await get(link)).unavailable, 'file');
+  assert.equal((await get('secret.txt', { message: user })).unavailable, 'file');
+  assert.equal(f.files.size, 3);
 });
 
 test('history pages are lazy, stable across appends and exclude non-chat fields', async t => {

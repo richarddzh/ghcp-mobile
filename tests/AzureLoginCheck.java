@@ -58,6 +58,11 @@ public final class AzureLoginCheck {
     }
 
     public static void main(String[] args) throws Exception {
+        JSONObject health = new JSONObject().put("time", 100000).put("connected", true);
+        assert Relay.Health.from(null, 100000) == Relay.Health.UNKNOWN;
+        assert Relay.Health.from(health, 110000) == Relay.Health.READY;
+        assert Relay.Health.from(health, 190001) == Relay.Health.STALE;
+        assert Relay.Health.from(health.put("connected", false), 105000) == Relay.Health.WAITING;
         JSONArray sessions = new JSONArray("[{\"id\":\"child\",\"project\":\"p\",\"parent\":\"root\"},"
                 + "{\"id\":\"root\",\"project\":\"p\"},{\"id\":\"other\",\"project\":\"other\",\"parent\":\"root\"}]");
         Map<String,SessionTree.Group> tree = SessionTree.build(sessions);
@@ -96,8 +101,9 @@ public final class AzureLoginCheck {
         login.complete(query.get("state"), "a+b=");
         try { login.complete(query.get("state"), "a+b="); throw new AssertionError(); }
         catch (Relay.Notice expected) { assert exchanges == 1; }
-        JSONObject first = recreated.savePairing(false, token -> saved = token);
-        assert first == null && "refresh1".equals(saved);
+        login.persist(token -> saved = token);
+        assert "refresh1".equals(saved);
+        checkCache(pairing);
         assert "Bearer access1".equals(login.bearer());
         AzureLogin restarted = new Relay(pairing).login;
         restarted.restore(saved, token -> saved = token);
@@ -105,5 +111,50 @@ public final class AzureLoginCheck {
         assert "refresh2".equals(saved);
         try { new Relay(pairing.put("url", pairing.getString("url") + "?sig=test")); throw new AssertionError(); }
         catch (IOException expected) { assert exchanges == 2; }
+    }
+
+    private static void checkCache(JSONObject pairing) throws Exception {
+        String pc = LocalData.id(pairing);
+        JSONObject legacy = new JSONObject().put("pairing", pairing).put("refresh", saved);
+        JSONObject devices = LocalData.devices(legacy).put("other", new JSONObject());
+        assert LocalData.devices(new JSONObject().put("devices", devices)).getJSONObject(pc) == legacy;
+        File folder = java.nio.file.Files.createTempDirectory("relay-cache").toFile();
+        javax.crypto.SecretKey key = javax.crypto.KeyGenerator.getInstance("AES").generateKey();
+        LocalData cache = new LocalData(folder, key);
+        JSONObject a = new JSONObject().put("id","a").put("ref","a");
+        JSONObject b = new JSONObject().put("id","b").put("ref","b");
+        JSONObject c = new JSONObject().put("id","c").put("ref","c");
+        cache.load(pc, "directory", false, () -> new JSONObject().put("count", 1));
+        try {
+            cache.load(pc, "directory", true, () -> {
+                Thread.currentThread().interrupt();
+                return new JSONObject().put("count", 2);
+            });
+            throw new AssertionError("Cancelled refresh replaced cached data");
+        } catch (InterruptedException expected) {
+            Thread.interrupted();
+        }
+        assert cache.read(pc, "directory").getInt("count") == 1;
+        cache.history(pc, "s", null, false, known -> new JSONObject()
+                .put("messages", new JSONArray().put(a).put(b)).put("more", true));
+        cache.history(pc, "s", "a", false, known -> new JSONObject()
+                .put("messages", new JSONArray()).put("more", false));
+        LocalData reboot = new LocalData(folder, key);
+        LocalData.PageFetch offline = known -> { throw new AssertionError("Unexpected history fetch"); };
+        assert reboot.load(pc, "directory", false, () -> { throw new AssertionError(); }).getInt("count") == 1;
+        assert reboot.history(pc, "s", null, false, offline).getJSONArray("messages").length() == 2;
+        reboot.history(pc, "s", null, true, known -> {
+            assert known.length() == 2;
+            return new JSONObject().put("messages", new JSONArray().put(b).put(c)).put("more", true);
+        });
+        assert reboot.history(pc, "s", "b", false, offline).getJSONArray("messages")
+                .getJSONObject(0).getString("id").equals("a");
+        assert !reboot.history(pc, "s", "a", false, offline).getBoolean("more");
+        assert reboot.read("other", "directory") == null;
+        reboot.write("other", "directory", legacy);
+        reboot.clear(pc);
+        assert reboot.read(pc, "directory") == null && reboot.read("other", "directory") != null;
+        reboot.clear("other");
+        java.nio.file.Files.delete(folder.toPath());
     }
 }

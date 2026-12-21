@@ -4,6 +4,8 @@ import android.graphics.Typeface;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.*;
+import android.view.View;
+import java.util.function.Consumer;
 import org.commonmark.node.*;
 import org.commonmark.parser.Parser;
 
@@ -11,8 +13,11 @@ final class Markdown {
     private static final Parser PARSER = Parser.builder().build();
     private final SpannableStringBuilder out = new SpannableStringBuilder();
 
-    static CharSequence render(String source) {
+    private Consumer<String> preview;
+
+    static CharSequence render(String source, Consumer<String> preview) {
         Markdown md = new Markdown();
+        md.preview = preview;
         md.append(PARSER.parse(source), 0);
         while (md.out.length() > 0 && md.out.charAt(md.out.length() - 1) == '\n')
             md.out.delete(md.out.length() - 1, md.out.length());
@@ -50,10 +55,17 @@ final class Markdown {
         } else if (node instanceof StrongEmphasis) style(start, new StyleSpan(Typeface.BOLD));
         else if (node instanceof Emphasis) style(start, new StyleSpan(Typeface.ITALIC));
         else if (node instanceof BlockQuote) style(start, new QuoteSpan(0xff5983bb));
-        else if (node instanceof Link) {
+        else if (node instanceof Link || node instanceof Image) {
+            String link = node instanceof Link ? ((Link)node).getDestination() : ((Image)node).getDestination();
+            if (out.length() == start) out.append("查看文件");
             style(start, new ForegroundColorSpan(0xff1857bc));
             style(start, new UnderlineSpan());
-            out.append(" (").append(((Link)node).getDestination()).append(")");
+            if (preview != null && !link.startsWith("#") && !link.startsWith("//") &&
+                    (!link.matches("(?i)^[a-z][a-z0-9+.-]*:.*") || link.matches("(?i)^(file:///|[a-z]:[\\\\/]).*"))) {
+                style(start, new ClickableSpan() {
+                    @Override public void onClick(View view) { preview.accept(link); }
+                });
+            } else out.append(" (").append(link).append(")");
         }
         if (node instanceof Block && !(node instanceof Document)) {
             if (out.length() > start && out.charAt(out.length() - 1) != '\n') out.append('\n');

@@ -92,7 +92,7 @@ Set-Location .\ghcp-mobile</code></pre>
 <p>用运行 Copilot App 的 Windows 用户在仓库根目录执行：</p>
 <pre><code>.\setup.ps1</code></pre>
 <ol>
-<li>粘贴 Resource ID。脚本安装依赖，复用 Azure CLI 登录；若需要登录，按提示在浏览器中完成认证。</li>
+<li>粘贴 Resource ID。脚本安装依赖，优先复用 Azure CLI 登录；若需要登录，脚本通过 Azure Resource Manager 查询订阅所属租户，指定该租户启动登录。选择有权访问订阅的账号，按提示完成多重身份验证（MFA）。</li>
 <li>核对租户，按 Enter 确认创建单租户应用注册，或粘贴已有 Client ID。注册时脚本暂时切换 Azure CLI 订阅，完成后恢复。请记录输出的 Client ID，重试时可以复用。</li>
 <li>脚本创建独立私有 container，名称以 <code>copilot-mobile-</code> 开头，验证 Blob 读取权限，安装 extension，显示二维码并直接启动服务。首次无需再执行 start。</li>
 </ol>
@@ -142,6 +142,8 @@ if ((Get-FileHash $apk -Algorithm SHA256).Hash -ne $expected) {
 <dd>确认使用同一 Windows 用户，重启 App 并在普通本地 Session 发一条消息。检查用户级 mobile-relay extension 是否获准加载。纯 CLI 不能提供桌面 tools。</dd>
 <dt>提示 Already configured 或 Relay already running</dt>
 <dd>配置完成后只用 start。服务已运行时直接用另一个窗口执行 qr。</dd>
+<dt>AADSTS50076、Subscription not found 或 No subscriptions found</dt>
+<dd>在 Azure Portal → Subscriptions 中核对订阅及 Directory ID。如果自动识别租户失败，运行 <code>.\setup.ps1 -TenantId &lt;Directory ID&gt;</code>。如果 Windows 登录窗口未完成 MFA，可在组织允许时运行 <code>az login --tenant &lt;Directory ID&gt; --use-device-code</code>，按提示完成验证后重新运行安装脚本。若仍看不到订阅，请核对登录账号和订阅权限。</dd>
 <dt>Azure 登录失败、Storage HTTP 401 或 403</dt>
 <dd>401 先重新登录。403 检查订阅、账号、Blob 数据角色和网络策略。应用注册失败时向管理员申请 Client ID；手机登录回调失败时核对 Redirect URI、租户和同意策略。新应用生效可能有延迟，稍后重新扫码即可。</dd>
 <dt>一直超时或 inbox 被占用</dt>

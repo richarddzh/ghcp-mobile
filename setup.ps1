@@ -1,6 +1,7 @@
 param(
     [string]$ResourceId,
     [guid]$ClientId,
+    [guid]$TenantId,
     [switch]$Rotate
 )
 $ErrorActionPreference = 'Stop'
@@ -22,15 +23,40 @@ function Invoke-Azure {
     if ($result) { $result | ConvertFrom-Json }
 }
 
+function Get-SubscriptionTenant {
+    # ARM's unauthenticated challenge identifies the subscription's sign-in tenant.
+    try {
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -MaximumRedirection 0 `
+            -Uri "https://management.azure.com/subscriptions/$subscription`?api-version=2022-12-01" | Out-Null
+    } catch {
+        $response = $_.Exception.Response
+        if ($response -and [int]$response.StatusCode -eq 401) {
+            $challenge = $response.Headers.GetValues('WWW-Authenticate') -join ' '
+            if ($challenge -match 'authorization_uri="https://login\.(?:windows\.net|microsoftonline\.com)/([0-9a-f-]{36})/?"') {
+                return [guid]$Matches[1]
+            }
+        } else {
+            Write-Warning "Azure tenant lookup failed: $($_.Exception.Message)"
+        }
+    }
+    throw 'Cannot identify the subscription tenant. Retry setup.ps1 -TenantId <directory GUID> from Azure Portal > Subscriptions.'
+}
+
 Push-Location $PSScriptRoot
 try {
     Get-Command az,node,npm.cmd -ErrorAction Stop | Out-Null
     npm.cmd ci --prefix desktop --ignore-scripts --no-audit --no-fund
     if ($LASTEXITCODE) { throw 'Desktop dependency installation failed' }
-    az account get-access-token --subscription $subscription --resource https://storage.azure.com/ --output none --only-show-errors
+    az account get-access-token --subscription $subscription --resource https://storage.azure.com/ --output none --only-show-errors 2>$null
     if ($LASTEXITCODE) {
-        az login --output none
-        if ($LASTEXITCODE) { throw 'Azure login failed' }
+        if (!$TenantId) { $TenantId = Get-SubscriptionTenant }
+        Write-Host "Sign in to tenant $TenantId with an account that can access subscription $subscription. Complete MFA if prompted."
+        az login --tenant $TenantId --output none
+        if ($LASTEXITCODE) {
+            throw "Azure login failed. Complete MFA with az login --tenant $TenantId --use-device-code, then rerun setup.ps1."
+        }
+        az account get-access-token --subscription $subscription --resource https://storage.azure.com/ --output none --only-show-errors
+        if ($LASTEXITCODE) { throw "Cannot access Storage for subscription $subscription. Check account access and run az login --tenant $TenantId --scope https://storage.azure.com/.default" }
     }
     $tenant = (Invoke-Azure account show --subscription $subscription).tenantId
     if (!$tenant) { throw 'Subscription tenant not found' }

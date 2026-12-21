@@ -61,6 +61,12 @@ public final class AzureLoginCheck {
     }
 
     public static void main(String[] args) throws Exception {
+        assert Markdown.web("https://github.com/example/project/tree/main/models/renders");
+        assert Markdown.web("HTTP://example.com/test?a=b#section");
+        assert !Markdown.web("javascript:alert(1)");
+        assert !Markdown.web("file:///example.png");
+        assert !Markdown.web("https://github.com@example.com/");
+        assert !Markdown.web("https:///missing-host");
         String table = "项目 | 状态 | 数量\n:--- | :---: | ---:\nA\\|B | **完成** | 42\n空 | | 0";
         Node document = Markdown.PARSER.parse("前文\n\n" + table + "\n\n后文\n\n```\n" + table + "\n```");
         Node block = document.getFirstChild().getNext();

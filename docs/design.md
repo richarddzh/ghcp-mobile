@@ -1,6 +1,6 @@
 # Copilot Mobile Relay 技术设计
 
-本文对应 [v0.1.10](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.10)。参见[功能与 UI 需求及验收清单](https://richarddzh.github.io/ghcp-mobile/requirements.html)和[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
+本文对应 [v0.1.11](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.11)。参见[功能与 UI 需求及验收清单](https://richarddzh.github.io/ghcp-mobile/requirements.html)和[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
 
 首次运行 `.\setup.ps1`，输入 Storage Account Resource ID。脚本通过 Azure CLI 查询订阅所属租户并校验 Blob endpoint，创建独立私有 container，安装 extension 并启动服务。脚本不分配 Azure 角色。旧版配置需通过 `.\setup.ps1 -Rotate` 更换。
 
@@ -58,6 +58,8 @@ Session 是一条对话，runtime 是运行它并调用工具的程序。`histor
 电脑以配对 key 对目标 ID 和消息 JSON 计算 HMAC-SHA256，作为 `messages/<hash>` 的路径。手机提示最近缓存的引用，其他引用由电脑通过 HEAD 检查，仅在缺失时条件创建加密 Blob。回执只带有序引用和分页标记。Android 按电脑隔离目录、历史页、选项和预览，加密磁盘缓存合计 32 MiB。命中后直接展示，手动刷新或发送后才重新读取最新内容。
 
 `preview` 验证目标可见性和助手消息中的链接，只允许 Session 的 `files` 或记录工作目录下符合限制的普通文件。通过 `files/<hash>` 复用加密预览。单文件上限 3 MiB。图片采样解码；HTML 禁用脚本、网络和本地访问。
+
+`history` 按 `toolCallId` 匹配 `publish_chat_update` 调用与成功完成事件，提取发布正文、网页链接和本 Session 的图片。图片使用附件序号引用，`preview` 重新核对发布事件及附件声明的目录，避免跨目录读取同名文件。Android 在后台加载本地图片并复用加密缓存；外部 HTTP(S) 链接交给系统打开，不自动访问第三方图片网址。
 
 ### 刷新与界面状态
 

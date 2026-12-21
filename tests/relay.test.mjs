@@ -188,6 +188,45 @@ test('preview only serves a visible assistant link within its session workspace 
   assert.equal(f.files.size, 3);
 });
 
+test('published images appear once, only after success, and use the declared file root', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'relay-images-'));
+  t.after(() => rmSync(root, { recursive: true }));
+  const target = randomUUID(), message = randomUUID(), toolCallId = randomUUID();
+  const cwd = join(root, 'workspace'), files = join(root, target, 'files');
+  for (const base of [cwd, files]) {
+    mkdirSync(join(base, 'renders'), { recursive: true });
+    writeFileSync(join(base, 'renders', 'top.png'), base === cwd ? 'workspace' : 'session');
+  }
+  const image = (location, path, extra) => ({ kind: 'image', file: { location, path, ...extra } });
+  const data = { toolCallId, toolName: 'publish_chat_update', arguments: { message: 'PCB', attachments: [
+    image('workspace', 'renders\\top.png'), image('session', 'renders/top.png'),
+    image('workspace', '../other.png'), image('workspace', 'renders/top.png', { source_session_id: randomUUID() }),
+    { kind: 'link', url: 'https://github.com/example/project' }
+  ] } };
+  const events = [
+    { type: 'session.start', data: { context: { cwd: process.platform === 'win32' ? '\\\\?\\' + cwd : cwd } } },
+    { id: message, type: 'tool.execution_start', data },
+    { id: randomUUID(), type: 'external_tool.requested', data },
+    { id: randomUUID(), type: 'tool.execution_complete', data: { toolCallId, success: false } }
+  ];
+  const save = () => writeFileSync(join(root, target, 'events.jsonl'), events.map(e => JSON.stringify(e)).join('\n'));
+  save();
+  const f = fixture();
+  const get = index => publishPreview(f.blob, f.key, seal, { target, message, link: `attachment-${index}.png` }, root);
+  assert.equal((await historyPage(target, null, root)).messages.length, 0);
+  assert.equal((await get(0)).unavailable, 'file');
+  events.at(-1).data.success = true;
+  save();
+  const { messages } = await historyPage(target, null, root);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].text, 'PCB\n\n![图片](attachment-0.png)\n\n![图片](attachment-1.png)\n\n<https://github.com/example/project>');
+  for (const [i, source] of ['workspace', 'session'].entries()) {
+    const path = `files/${(await get(i)).ref}`;
+    assert.equal(Buffer.from(open(f.key, path, f.files.get(path).data).data, 'base64').toString(), source);
+  }
+  for (const i of [2, 3, 4]) assert.equal((await get(i)).unavailable, 'file');
+});
+
 test('history pages are lazy, stable across appends and exclude non-chat fields', async t => {
   const root = mkdtempSync(join(tmpdir(), 'relay-history-'));
   t.after(() => rmSync(root, { recursive: true }));

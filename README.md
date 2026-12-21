@@ -34,7 +34,7 @@ node .\desktop\install.mjs start
 
 ## 2. 构建和配对 Android
 
-从 [Releases](https://github.com/richarddzh/ghcp-mobile/releases/latest) 下载同一版本的 APK 和 `.apk.sha256`，例如 `ghcp-mobile-relay-v0.1.10.apk` 和 `ghcp-mobile-relay-v0.1.10.apk.sha256`。发布版可覆盖升级；本地 debug 包签名不同，切换到发布版前需卸载并重新配对。
+从 [Releases](https://github.com/richarddzh/ghcp-mobile/releases/latest) 下载同一版本的 APK 和 `.apk.sha256`，例如 `ghcp-mobile-relay-v0.1.11.apk` 和 `ghcp-mobile-relay-v0.1.11.apk.sha256`。发布版可覆盖升级；本地 debug 包签名不同，切换到发布版前需卸载并重新配对。
 
 Android 8.0+。自行构建时，Windows 上安装 JDK 17 和 Android SDK Platform 35、Build Tools 35.0.0、Platform Tools，设置 `JAVA_HOME` 和 `ANDROID_HOME`。构建脚本下载并校验 ZXing。在 PowerShell 中运行：
 

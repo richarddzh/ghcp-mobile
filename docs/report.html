@@ -43,7 +43,7 @@ footer{padding:0 0 36px}
 <header><div>
 <small>GHCP-MOBILE &nbsp; / &nbsp; ANDROID + WINDOWS &nbsp; / &nbsp; V0.1</small>
 <h1>Copilot Mobile Relay</h1>
-<p>中文设计与实现报告 · v0.1.10 · Android 与 Windows 桌面服务</p>
+<p>中文设计与实现报告 · v0.1.11 · Android 与 Windows 桌面服务</p>
 <p>手机通过 Azure Blob Storage 向自己的电脑发送指令。电脑保留 GitHub Copilot App 的登录状态、Session 和工作目录，无需开放入站端口。</p>
 </div></header>
 <main>
@@ -72,6 +72,7 @@ footer{padding:0 0 36px}
 <section>
 <h2><span class="num">03</span>手机上可以做什么</h2>
 <p>聊天气泡支持 GitHub 风格 Markdown 表格。表头加粗，列按 Markdown 标记对齐，宽表独立横向滚动，长表分页显示。</p>
+<p>网页链接可交给手机浏览器或关联应用打开。本地 Markdown 图片和 Copilot 发布的图片附件通过 Storage 加载，在气泡内显示缩略图，点击可查看大图。</p>
 <p>电脑、Project 和 Session 列表使用独立图标和进入箭头。顶部固定 2 dp 进度条，文字悬浮显示。发送时先显示本地气泡，回执到达后自动读取对话并去重。对话设置页按模式、模型和推理级别分栏单选。</p>
 <p><a href="requirements.html">功能与 UI 需求及验收清单</a>。从设置扫码添加多台电脑。窄屏逐级进入 Project 和 Session；宽屏左侧显示层级目录，右侧显示聊天气泡和底部输入栏。刷新时保留已有消息，后台读取和解析，切换页面后丢弃旧请求的界面更新。</p>
 <table>
@@ -119,7 +120,7 @@ footer{padding:0 0 36px}
 </ol>
 </section>
 </main>
-<footer>下载 <a href="https://github.com/richarddzh/ghcp-mobile/releases/download/v0.1.10/ghcp-mobile-relay-v0.1.10.apk">ghcp-mobile-relay-v0.1.10.apk</a>
+<footer>下载 <a href="https://github.com/richarddzh/ghcp-mobile/releases/download/v0.1.11/ghcp-mobile-relay-v0.1.11.apk">ghcp-mobile-relay-v0.1.11.apk</a>
  · <a href="https://github.com/richarddzh/ghcp-mobile/blob/main/docs/design.md">技术设计与代码索引</a>
  · <a href="https://github.com/richarddzh/ghcp-mobile#readme">部署说明</a>
  · <a href="https://github.com/github/app">GitHub Copilot App</a></footer>

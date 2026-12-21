@@ -37,6 +37,7 @@ public final class MainActivity extends Activity {
     private static final int INK = 0xff182338, BLUE = 0xff205ad2, MUTED = 0xff576983,
             PAPER = 0xffffffff, MIST = 0xfff3f6fb, SKY = 0xffe0ebff;
     private final ExecutorService worker = Executors.newFixedThreadPool(2);
+    private final ExecutorService pictures = Executors.newSingleThreadExecutor();
     private final Set<String> collapsed = new HashSet<>();
     private final Map<String,String> drafts = new HashMap<>();
     private final Map<String,List<SessionTree.Outgoing>> outbox = new HashMap<>();
@@ -761,8 +762,7 @@ public final class MainActivity extends Activity {
                 value.setGravity(Gravity.CENTER_VERTICAL | (cell.alignment == TableCell.Alignment.RIGHT ?
                         Gravity.RIGHT : cell.alignment == TableCell.Alignment.CENTER ? Gravity.CENTER_HORIZONTAL : Gravity.START));
                 value.setTextIsSelectable(true);
-                value.setText(cell.text);
-                value.setMovementMethod(LinkMovementMethod.getInstance());
+                bindText(value, cell.text);
                 TableRow.LayoutParams params = new TableRow.LayoutParams(-2, -1);
                 params.setMargins(1, 1, 0, 0);
                 row.addView(value, params);
@@ -788,9 +788,55 @@ public final class MainActivity extends Activity {
         paragraph.setMaxWidth(dp(640));
         paragraph.setLineSpacing(dp(3), 1);
         paragraph.setTextIsSelectable(true);
-        paragraph.setText(content.subSequence(start, end));
-        paragraph.setMovementMethod(LinkMovementMethod.getInstance());
+        bindText(paragraph, content.subSequence(start, end));
         body.addView(paragraph, -2, -2);
+    }
+
+    private void bindText(TextView view, CharSequence content) {
+        view.setText(content, TextView.BufferType.SPANNABLE);
+        view.setMovementMethod(LinkMovementMethod.getInstance());
+        android.text.Spannable text = (android.text.Spannable) view.getText();
+        for (Markdown.Picture picture : text.getSpans(0, text.length(), Markdown.Picture.class)) {
+            String device = pc, target = selected.optString("id");
+            Relay client = relay;
+            view.post(() -> {
+                if (isDestroyed() || !view.isAttachedToWindow()) return;
+                pictures.execute(() -> {
+                    if (!view.isAttachedToWindow() || clients.get(device) != client) return;
+                    try {
+                        Preview file = loadPreview(client, device, target, picture.message, picture.link, false, 640);
+                        if (file.image == null) throw new Relay.Notice("文件不是图片。");
+                        runOnUiThread(() -> {
+                            if (isDestroyed() || thread == null || !view.isAttachedToWindow() || view.getText() != text) return;
+                            android.graphics.drawable.BitmapDrawable image =
+                                    new android.graphics.drawable.BitmapDrawable(getResources(), file.image);
+                            int limit = Math.min(view.getMaxWidth(), Math.max(dp(80), thread.getWidth() - dp(104)));
+                            int w = file.image.getWidth(), h = file.image.getHeight();
+                            float scale = Math.min((float) limit / w, (float) dp(260) / h);
+                            image.setBounds(0, 0, Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)));
+                            text.setSpan(new android.text.style.ImageSpan(image), text.getSpanStart(picture),
+                                    text.getSpanEnd(picture), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        });
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    } catch (Exception e) {
+                        runOnUiThread(() -> {
+                            if (view.isAttachedToWindow() && view.getText() == text)
+                                view.setError("图片加载失败，点击图片名称重试。");
+                        });
+                    }
+                });
+            });
+        }
+    }
+
+    private void openWeb(String link) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link).normalizeScheme())
+                    .addCategory(Intent.CATEGORY_BROWSABLE));
+        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+            notice("无法打开链接，请检查默认浏览器。");
+        }
     }
 
     private Markdown formatMessage(JSONObject item) {
@@ -799,7 +845,8 @@ public final class MainActivity extends Activity {
         if (formatted == null) {
             boolean mine = "user".equals(item.optString("role"));
             String message = item.optString("id");
-            formatted = Markdown.render(item.optString("text"), mine ? null : link -> preview(message, link, false));
+            formatted = Markdown.render(item.optString("text"), message,
+                    mine ? null : link -> preview(message, link, false), this::openWeb);
             rendered.put(ref, formatted);
         }
         return formatted;
@@ -807,32 +854,34 @@ public final class MainActivity extends Activity {
 
     private void preview(String message, String link, boolean refresh) {
         String target = selected.optString("id");
-        String topic = "preview:" + target + ":" + message + ":" + link;
         String device = pc;
         Relay client = relay;
-        fetch(() -> {
-            JSONObject file = cache.read(device, topic);
-            if (file == null || refresh) {
-                JSONObject result = client.preview(target, message, link, file);
-                if (file != result) cache.write(device, topic, result);
-                file = result;
-            }
-            byte[] bytes = Base64.getDecoder().decode(file.getString("data"));
-            String name = file.getString("name"), kind = file.getString("kind");
-            if ("image".equals(kind)) {
-                BitmapFactory.Options opts = new BitmapFactory.Options();
-                opts.inJustDecodeBounds = true;
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
-                if (opts.outWidth < 1 || opts.outHeight < 1) throw new Relay.Notice("无法识别图片。");
-                opts.inSampleSize = 1;
-                while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 2560) opts.inSampleSize *= 2;
-                opts.inJustDecodeBounds = false;
-                Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
-                if (bitmap == null) throw new Relay.Notice("图片解码失败。");
-                return new Preview(name, kind, null, bitmap);
-            }
-            return new Preview(name, kind, new String(bytes, StandardCharsets.UTF_8), null);
-        }, file -> showPreview(file, () -> preview(message, link, true)));
+        fetch(() -> loadPreview(client, device, target, message, link, refresh, 2560),
+                file -> showPreview(file, () -> preview(message, link, true)));
+    }
+
+    private Preview loadPreview(Relay client, String device, String target, String message,
+                                String link, boolean refresh, int limit) throws Exception {
+        String topic = "preview:" + target + ":" + message + ":" + link;
+        JSONObject file = cache.read(device, topic);
+        if (file == null || refresh) {
+            JSONObject result = client.preview(target, message, link, file);
+            if (file != result && clients.get(device) == client) cache.write(device, topic, result);
+            file = result;
+        }
+        byte[] bytes = Base64.getDecoder().decode(file.getString("data"));
+        String name = file.getString("name"), kind = file.getString("kind");
+        if (!"image".equals(kind)) return new Preview(name, kind, new String(bytes, StandardCharsets.UTF_8), null);
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+        if (opts.outWidth < 1 || opts.outHeight < 1) throw new Relay.Notice("无法识别图片。");
+        opts.inSampleSize = 1;
+        while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > limit) opts.inSampleSize *= 2;
+        opts.inJustDecodeBounds = false;
+        Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+        if (bitmap == null) throw new Relay.Notice("图片解码失败。");
+        return new Preview(name, kind, null, bitmap);
     }
 
     private static final class Preview {
@@ -1325,6 +1374,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         monitor.shutdownNow();
+        pictures.shutdownNow();
         worker.shutdownNow();
         super.onDestroy();
     }

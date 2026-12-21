@@ -169,7 +169,16 @@ final class Relay {
         return new JSONObject(new String(Envelope.decrypt(key, path, bytes), StandardCharsets.UTF_8)).put("ref", ref);
     }
 
+    // Background thumbnails and foreground actions share one conditional-create inbox.
+    private final java.util.concurrent.locks.ReentrantLock inbox = new java.util.concurrent.locks.ReentrantLock(true);
+
     JSONObject execute(JSONObject command) throws Exception {
+        inbox.lockInterruptibly();
+        try { return exchange(command); }
+        finally { inbox.unlock(); }
+    }
+
+    private JSONObject exchange(JSONObject command) throws Exception {
         String id = UUID.randomUUID().toString();
         command.put("id", id).put("time", System.currentTimeMillis());
         byte[] envelope = Envelope.encrypt(key, "inbox", command.toString().getBytes(StandardCharsets.UTF_8));
@@ -179,7 +188,7 @@ final class Relay {
                 request("inbox", envelope);
                 break;
             } catch (InboxBusy e) {
-                if (attempt >= 2 || !java.util.Arrays.asList("history", "catalog", "options").contains(command.optString("op"))) throw e;
+                if (attempt >= 2 || !java.util.Arrays.asList("history", "catalog", "options", "preview").contains(command.optString("op"))) throw e;
                 Thread.sleep(1500);
             }
         }

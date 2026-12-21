@@ -28,10 +28,28 @@ async function* records(file) {
   if (tail.length) yield tail.toString('utf8');
 }
 
-function visible({ id, type, timestamp, data, agentId }) {
+function visible({ id, type, timestamp, data, agentId }, completed, target) {
   if (!data || agentId || !uuid.test(id)) return;
+  // Records arrive newest first. Only expose updates that the app actually published.
+  if (type === 'tool.execution_complete' && data.success === true && data.toolCallId)
+    completed.add(data.toolCallId);
   let role, text;
-  if (type === 'user.message' && (!data.delivery || ['idle', 'steering', 'queued', 'immediate', 'enqueue'].includes(data.delivery)) && !data.source) {
+  if (type === 'tool.execution_start' && completed.delete(data.toolCallId) && data.toolName === 'publish_chat_update') {
+    role = 'assistant';
+    const args = data.arguments;
+    text = typeof args?.message === 'string' ? args.message : '';
+    if (Array.isArray(args?.attachments)) {
+      for (const [index, attachment] of args.attachments.entries()) {
+        const file = attachment?.file;
+        if (attachment?.kind === 'image' && imagePath(file, target)) {
+          const title = String(file.title || '图片').replace(/[\[\]\\\r\n]/g, ' ');
+          text += `\n\n![${title}](attachment-${index}.png)`;
+        } else if (attachment?.kind === 'link' && /^https?:\/\/[^\s<>]+$/i.test(attachment.url)) {
+          text += `\n\n<${attachment.url}>`;
+        }
+      }
+    }
+  } else if (type === 'user.message' && (!data.delivery || ['idle', 'steering', 'queued', 'immediate', 'enqueue'].includes(data.delivery)) && !data.source) {
     role = 'user';
     text = data.content;
   } else if (type === 'assistant.message' && (!data.phase || ['final', 'commentary', 'final_answer'].includes(data.phase))) {
@@ -54,6 +72,7 @@ export async function historyPage(target, before, root = join(homedir(), '.copil
     throw Error('Invalid history target or cursor');
   const file = await openHistory(root, target);
   const messages = [];
+  const completed = new Set();
   let seeking = !!before, more = false, size = 0;
   try {
     let last = true;
@@ -67,7 +86,7 @@ export async function historyPage(target, before, root = join(homedir(), '.copil
         continue; // The desktop may still be appending the final record.
       }
       last = false;
-      const message = visible(event);
+      const message = visible(event, completed, target);
       if (!message) continue;
       if (seeking) {
         if (message.id === before) seeking = false;
@@ -94,6 +113,14 @@ const formats = new Map([
   ['.html', 'html'], ['.htm', 'html']
 ]);
 
+function imagePath(file, target) {
+  if (!['workspace', 'session'].includes(file?.location) || (file.source_session_id && file.source_session_id !== target) ||
+      typeof file.path !== 'string' || /[:\x00-\x1f]/.test(file.path) || file.path.split(/[\\/]/).some(p => !p || p.startsWith('.')) ||
+      formats.get(extname(file.path).toLowerCase()) !== 'image') return;
+  const path = file.path.replaceAll('\\', '/');
+  return file.location === 'session' ? path.replace(/^files\//, '') : path;
+}
+
 function localPath(link) {
   const raw = link.split(/[?#]/, 1)[0];
   if (/^file:/i.test(raw)) {
@@ -109,7 +136,8 @@ async function linkedFile(root, { target, message, link }) {
   if (typeof message !== 'string' || !uuid.test(message) || typeof link !== 'string' || !link || link.length > 4096)
     throw Error('Invalid link');
   const history = await openHistory(root, target);
-  let matched = false, cwd;
+  let matched = false, cwd, attachment;
+  const completed = new Set();
   try {
     let last = true;
     for await (const line of records(history)) {
@@ -118,23 +146,31 @@ async function linkedFile(root, { target, message, link }) {
       try { event = JSON.parse(line); }
       catch (error) { if (!last) throw error; last = false; continue; }
       last = false;
-      if (event.id === message) {
-        const item = visible(event);
+      if (event.type === 'tool.execution_complete' || event.id === message) {
+        const item = visible(event, completed, target);
+        if (event.id !== message) continue;
         if (item?.role !== 'assistant') throw Error('Invalid author');
-        matched = item.text.includes(`](${link})`) || item.text.includes(`](<${link}>)`) ||
-          item.text.includes(`<${link}>`);
+        if (event.type === 'tool.execution_start') {
+          const index = /^attachment-(\d+)\.png$/.exec(link)?.[1];
+          attachment = event.data.arguments.attachments?.[index];
+          matched = attachment?.kind === 'image' && !!imagePath(attachment.file, target);
+        } else {
+          matched = item.text.includes(`](${link})`) || item.text.includes(`](<${link}>)`) ||
+            item.text.includes(`<${link}>`);
+        }
       }
       if (event.type === 'session.start') cwd = event.data?.context?.cwd;
     }
   } finally { await history.close(); }
   if (!matched) throw Error('Missing link');
-  const path = localPath(link);
+  const path = attachment ? imagePath(attachment.file, target) : localPath(link);
   if (!path || /^[\\/]{2}/.test(path) || /[:\x00-\x1f]/.test(path.slice(parse(path).root.length)))
     throw Error('Invalid path');
   const kind = formats.get(extname(path).toLowerCase());
   if (!kind) throw Error('Invalid format');
-  const roots = [join(root, target, 'files')];
-  if (typeof cwd === 'string' && isAbsolute(cwd) && !/^[\\/]{2}/.test(cwd) &&
+  const roots = attachment?.file.location === 'workspace' ? [] : [join(root, target, 'files')];
+  if (process.platform === 'win32' && /^\\\\\?\\[a-z]:\\/i.test(cwd)) cwd = cwd.slice(4);
+  if (attachment?.file.location !== 'session' && typeof cwd === 'string' && isAbsolute(cwd) && !/^[\\/]{2}/.test(cwd) &&
       resolve(cwd) !== parse(cwd).root && relative(homedir(), cwd) !== '') roots.push(cwd);
   for (const base of roots) {
     const candidate = resolve(base, path);

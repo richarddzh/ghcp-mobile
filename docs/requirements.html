@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>功能与 UI 需求 · Copilot Mobile Relay · v0.1.9</title>
+<title>功能与 UI 需求 · Copilot Mobile Relay · v0.1.10</title>
 <style>
 body{max-width:50rem;margin:auto;padding:1.25rem;font:16px/1.75 system-ui,sans-serif;color:#202f43;overflow-wrap:anywhere}
 nav,footer{display:flex;flex-wrap:wrap;gap:.4rem 1rem}
@@ -18,7 +18,7 @@ li{margin:.6rem 0}ol{padding-left:1.5rem}
 <header>
 <nav><a href="index.html">安装指南</a><a href="report.html">实现报告</a><a href="https://github.com/richarddzh/ghcp-mobile/blob/main/docs/design.md">技术设计</a></nav>
 <h1>功能与 UI 需求</h1>
-<p>Copilot Mobile Relay · 需求基线 v0.1.9 · Android 客户端与 Windows 电脑服务</p>
+<p>Copilot Mobile Relay · 需求基线 v0.1.10 · Android 客户端与 Windows 电脑服务</p>
 <p>用户在电脑上的 GitHub Copilot App 中开始工作，离开电脑后，用手机找到同一条对话，查看进展、打开生成的文件、追加指令或开始新任务。电脑可以在 NAT 后面，手机可以使用蜂窝网络。</p>
 <aside>以下编号用于跟踪需求和验收。版本号标明整理需求时对应的版本。实际支持范围见<a href="#limits">当前边界</a>，验收清单不代表已完成真机验证。</aside>
 <p>Project 指桌面 App 中的项目。Session 指一条有独立上下文的对话。runtime 指在电脑上运行这条对话、调用工具的程序。手机用户只需选择电脑、Project 和 Session。</p>
@@ -43,7 +43,7 @@ li{margin:.6rem 0}ol{padding-left:1.5rem}
 <dt>F06 · 浏览桌面目录</dt>
 <dd>列出所选电脑上当前用户在桌面 App 中有权看到的所有 Session。按 Project 分组，保留父子层级。缺少父节点时仍可找到子项。目录只含导航所需信息。</dd>
 <dt>F07 · 阅读对话</dt>
-<dd>点开 Session 可按时间顺序阅读用户和 Copilot 的消息，查看最新回答。客户端渲染 Markdown，保留段落、标题、列表、引用、代码块、换行和可操作的链接。</dd>
+<dd>点开 Session 可按时间顺序阅读用户和 Copilot 的消息，查看最新回答。客户端渲染 Markdown，保留段落、标题、列表、引用、代码块、换行和可操作的链接。GitHub 风格表格须显示表头、行列边界和列对齐，宽表可在气泡内横向滑动，长表可翻页。</dd>
 <dt>F08 · 继续已有任务</dt>
 <dd>即使电脑只打开一个正在工作的 Autopilot Session，手机也能向它追加指令，不要求另开对话转发。空闲时继续下一轮。默认保留上下文、mode 和权限。无法发送时说明原因。区分已提交、已收到回执、执行结果未确认和模型回复，避免重复发送。</dd>
 <dt>F09 · 新建 Session</dt>
@@ -89,11 +89,11 @@ li{margin:.6rem 0}ol{padding-left:1.5rem}
 <h2 id="delivery">交付与版本</h2>
 <dl>
 <dt>D01 · 仓库与发布</dt>
-<dd>Windows 服务、Android 客户端和文档统一维护在 richarddzh/ghcp-mobile 的 main 分支。通过 GitHub Actions 自动构建、签名并发布 GitHub Release。APK 和校验文件名均包含版本号，例如 <code>ghcp-mobile-relay-v0.1.9.apk</code> 和 <code>ghcp-mobile-relay-v0.1.9.apk.sha256</code>。</dd>
+<dd>Windows 服务、Android 客户端和文档统一维护在 richarddzh/ghcp-mobile 的 main 分支。通过 GitHub Actions 自动构建、签名并发布 GitHub Release。APK 和校验文件名均包含版本号，例如 <code>ghcp-mobile-relay-v0.1.10.apk</code> 和 <code>ghcp-mobile-relay-v0.1.10.apk.sha256</code>。</dd>
 <dt>D02 · 中文文档</dt>
 <dd>仓库保留需求文档、技术设计和 HTML 设计实现报告。GitHub Pages 标注适用版本，提供对应下载链接及完整的电脑安装、Azure 配置、启动、扫码、验证、升级、停用和故障排查步骤。</dd>
 </dl>
-<h2 id="limits">v0.1.9 当前边界</h2>
+<h2 id="limits">v0.1.10 当前边界</h2>
 <ul>
 <li>目录受桌面 App 接口可见范围限制。历史读取依赖电脑上的本地记录，云端或远程 Session 可能只能列出。已有 Session 修改参数需要目标 runtime 接入。审批保留在桌面。</li>
 <li>当前以 720 dp 可用宽度切换双栏；历史每页最多 12 条；手机加密缓存合计 32 MiB，可被清理。缓存命中时，查看电脑上的新回复需刷新。</li>

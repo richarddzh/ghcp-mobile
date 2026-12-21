@@ -9,6 +9,9 @@ import java.util.*;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONObject;
 import org.json.JSONArray;
+import org.commonmark.ext.gfm.tables.TableBlock;
+import org.commonmark.ext.gfm.tables.TableCell;
+import org.commonmark.node.*;
 
 public final class AzureLoginCheck {
     private static int exchanges;
@@ -58,6 +61,25 @@ public final class AzureLoginCheck {
     }
 
     public static void main(String[] args) throws Exception {
+        String table = "项目 | 状态 | 数量\n:--- | :---: | ---:\nA\\|B | **完成** | 42\n空 | | 0";
+        Node document = Markdown.PARSER.parse("前文\n\n" + table + "\n\n后文\n\n```\n" + table + "\n```");
+        Node block = document.getFirstChild().getNext();
+        assert block instanceof TableBlock && block.getNext() instanceof Paragraph;
+        assert document.getLastChild() instanceof FencedCodeBlock;
+        Markdown.Table grid = new Markdown.Table(block, 0, cell -> {
+            Node child = cell.getFirstChild();
+            if (child == null) return "";
+            if (child instanceof StrongEmphasis) child = child.getFirstChild();
+            return ((Text) child).getLiteral();
+        });
+        assert grid.rows.size() == 3 && grid.rows.get(0).size() == 3;
+        assert grid.rows.get(0).get(0).text.equals("项目");
+        assert grid.rows.get(1).get(0).text.equals("A|B");
+        assert grid.rows.get(1).get(1).text.equals("完成");
+        assert grid.rows.get(1).get(1).alignment == TableCell.Alignment.CENTER;
+        assert grid.rows.get(2).get(1).text.length() == 0;
+        assert grid.rows.get(2).get(2).alignment == TableCell.Alignment.RIGHT;
+        assert Markdown.PARSER.parse("a | b\nc | d").getFirstChild() instanceof Paragraph;
         JSONObject old = new JSONObject().put("id", "old").put("role", "user").put("text", "again");
         List<SessionTree.Outgoing> pendingMessages = new ArrayList<>();
         for (int i = 0; i < 2; i++)

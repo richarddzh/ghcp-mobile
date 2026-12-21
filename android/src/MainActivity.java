@@ -31,6 +31,7 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.commonmark.ext.gfm.tables.TableCell;
 
 public final class MainActivity extends Activity {
     private static final int INK = 0xff182338, BLUE = 0xff205ad2, MUTED = 0xff576983,
@@ -89,8 +90,8 @@ public final class MainActivity extends Activity {
     private LinearLayout preferences;
     private JSONObject newProject, form;
     private String parameter = "mode";
-    private final android.util.LruCache<String,CharSequence> rendered = new android.util.LruCache<String,CharSequence>(512 * 1024) {
-        @Override protected int sizeOf(String key, CharSequence text) { return 1 + text.length(); }
+    private final android.util.LruCache<String,Markdown> rendered = new android.util.LruCache<String,Markdown>(512 * 1024) {
+        @Override protected int sizeOf(String key, Markdown message) { return message.weight; }
     };
     private ProgressBar progress;
     private ListView nav, thread;
@@ -701,35 +702,100 @@ public final class MainActivity extends Activity {
         boolean mine = "user".equals(item.optString("role"));
         if (line == null) {
             line = box(true, MIST);
-            TextView body = text("", 16, INK);
-            body.setMaxWidth(dp(640));
-            body.setLineSpacing(dp(3), 1);
-            body.setTextIsSelectable(true);
-            line.addView(body, -2, -2);
+            line.addView(box(true, PAPER), -2, -2);
         }
         line.setGravity(mine ? Gravity.END : Gravity.START);
         line.setPadding(mine ? dp(32) : 0, dp(5), mine ? 0 : dp(32), dp(5));
-        TextView body = (TextView) line.getChildAt(0);
-        body.setBackground(rounded(mine ? SKY : PAPER, 18));
+        LinearLayout body = (LinearLayout) line.getChildAt(0);
         String ref = item.optString("ref");
+        if (ref.equals(body.getTag())) return line;
+        body.setBackground(rounded(mine ? SKY : PAPER, 18));
         body.setTag(ref);
-        CharSequence formatted = rendered.get(ref);
+        Markdown formatted = rendered.get(ref);
         if (formatted == null) {
-            body.setText("…");
+            body.removeAllViews();
+            body.addView(text("…", 16, MUTED));
             worker.execute(() -> {
-                CharSequence text = formatMessage(item);
+                Markdown text = formatMessage(item);
                 body.post(() -> {
-                    if (!isDestroyed() && ref.equals(body.getTag())) body.setText(text);
+                    if (!isDestroyed() && ref.equals(body.getTag())) showMessage(body, text);
                 });
             });
-        } else body.setText(formatted);
-        body.setMovementMethod(LinkMovementMethod.getInstance());
+        } else showMessage(body, formatted);
         return line;
     }
 
-    private CharSequence formatMessage(JSONObject item) {
+    private void showMessage(LinearLayout body, Markdown message) {
+        body.removeAllViews();
+        int start = 0;
+        for (Markdown.Table table : message.tables) {
+            addParagraph(body, message.out, start, table.position);
+            LinearLayout page = box(true, PAPER);
+            showTable(page, table, 1);
+            LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-2, -2);
+            layout.setMargins(dp(10), dp(8), dp(10), dp(8));
+            body.addView(page, layout);
+            start = table.position + 1;
+        }
+        addParagraph(body, message.out, start, message.out.length());
+    }
+
+    private void showTable(LinearLayout page, Markdown.Table table, int first) {
+        page.removeAllViews();
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        TableLayout grid = new TableLayout(this);
+        grid.setBackgroundColor(0xffcdd9e6);
+        grid.setPadding(0, 0, 1, 1);
+        // Bound the number of native cell views created when a bubble enters the viewport.
+        int count = Math.max(1, 160 / table.rows.get(0).size());
+        int end = Math.min(first + count, table.rows.size());
+        for (int i = 0; i < end; i = i == 0 ? first : i + 1) {
+            TableRow row = new TableRow(this);
+            for (Markdown.Cell cell : table.rows.get(i)) {
+                TextView value = text("", 14, INK);
+                value.setMinWidth(dp(56));
+                value.setMaxWidth(dp(240));
+                value.setPadding(dp(10), dp(8), dp(10), dp(8));
+                value.setBackgroundColor(i == 0 ? SKY : i % 2 == 0 ? MIST : PAPER);
+                if (i == 0) value.setTypeface(Typeface.DEFAULT_BOLD);
+                value.setGravity(Gravity.CENTER_VERTICAL | (cell.alignment == TableCell.Alignment.RIGHT ?
+                        Gravity.RIGHT : cell.alignment == TableCell.Alignment.CENTER ? Gravity.CENTER_HORIZONTAL : Gravity.START));
+                value.setTextIsSelectable(true);
+                value.setText(cell.text);
+                value.setMovementMethod(LinkMovementMethod.getInstance());
+                TableRow.LayoutParams params = new TableRow.LayoutParams(-2, -1);
+                params.setMargins(1, 1, 0, 0);
+                row.addView(value, params);
+            }
+            grid.addView(row);
+        }
+        scroll.addView(grid);
+        page.addView(scroll, -2, -2);
+        if (first > 1 || end < table.rows.size()) {
+            LinearLayout controls = box(false, PAPER);
+            if (first > 1) controls.addView(icon(R.drawable.back, "表格上一页", () -> showTable(page, table, first - count)));
+            controls.addView(text(first + "–" + (end - 1) + " / " + (table.rows.size() - 1), 13, MUTED));
+            if (end < table.rows.size()) controls.addView(icon(R.drawable.chevron, "表格下一页", () -> showTable(page, table, end)));
+            page.addView(controls);
+        }
+    }
+
+    private void addParagraph(LinearLayout body, CharSequence content, int start, int end) {
+        while (start < end && content.charAt(start) == '\n') start++;
+        while (end > start && content.charAt(end - 1) == '\n') end--;
+        if (start == end) return;
+        TextView paragraph = text("", 16, INK);
+        paragraph.setMaxWidth(dp(640));
+        paragraph.setLineSpacing(dp(3), 1);
+        paragraph.setTextIsSelectable(true);
+        paragraph.setText(content.subSequence(start, end));
+        paragraph.setMovementMethod(LinkMovementMethod.getInstance());
+        body.addView(paragraph, -2, -2);
+    }
+
+    private Markdown formatMessage(JSONObject item) {
         String ref = item.optString("ref");
-        CharSequence formatted = rendered.get(ref);
+        Markdown formatted = rendered.get(ref);
         if (formatted == null) {
             boolean mine = "user".equals(item.optString("role"));
             String message = item.optString("id");

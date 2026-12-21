@@ -1,6 +1,6 @@
 # Copilot Mobile Relay 技术设计
 
-本文对应 [v0.1.9](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.9)。参见[功能与 UI 需求及验收清单](https://richarddzh.github.io/ghcp-mobile/requirements.html)和[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
+本文对应 [v0.1.10](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.10)。参见[功能与 UI 需求及验收清单](https://richarddzh.github.io/ghcp-mobile/requirements.html)和[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
 
 首次运行 `.\setup.ps1`，输入 Storage Account Resource ID。脚本通过 Azure CLI 查询订阅所属租户并校验 Blob endpoint，提示创建或复用单租户 Android public client，创建独立私有 container，安装 extension 并启动服务。脚本不分配 Azure 角色。旧版配置需通过 `.\setup.ps1 -Rotate` 更换。
 

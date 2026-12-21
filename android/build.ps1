@@ -30,8 +30,15 @@ try {
     if ((Get-FileHash $markdown).Hash -ne '81084A7035046FE306F0DBF16EF57A68D08EE5C97004EA867E62B5DB46E98AFB') {
         throw 'CommonMark checksum mismatch'
     }
+    $tables = 'build\commonmark-ext-gfm-tables-0.21.0.jar'
+    if (!(Test-Path $tables)) {
+        Invoke-WebRequest 'https://repo.maven.apache.org/maven2/org/commonmark/commonmark-ext-gfm-tables/0.21.0/commonmark-ext-gfm-tables-0.21.0.jar' -OutFile $tables
+    }
+    if ((Get-FileHash $tables).Hash -ne 'FC05FE991F2254AB0C8F6CCB9F0B6EC1C2B6DF350389ED3E411AC6F52E7A75E5') {
+        throw 'CommonMark tables checksum mismatch'
+    }
     Run "$Tools\aapt.exe" package -f -m -J build -M AndroidManifest.xml -S res -I $Platform
-    Run javac -encoding UTF-8 --release 8 -cp "$Platform;$zxing;$markdown" -d $classes build\dev\mobile\relay\R.java src\MainActivity.java src\Relay.java src\Envelope.java src\ScanActivity.java src\AzureLogin.java src\Markdown.java src\SessionTree.java src\LocalData.java
+    Run javac -encoding UTF-8 --release 8 -cp "$Platform;$zxing;$markdown;$tables" -d $classes build\dev\mobile\relay\R.java src\MainActivity.java src\Relay.java src\Envelope.java src\ScanActivity.java src\AzureLogin.java src\Markdown.java src\SessionTree.java src\LocalData.java
     $json = 'build\json-20240303.jar'
     if (!(Test-Path $json)) {
         Invoke-WebRequest 'https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar' -OutFile $json
@@ -39,10 +46,11 @@ try {
     if ((Get-FileHash $json).Hash -ne '3CF6CD6892E32E2B4C1C39E0F52F5248A2F5B37646FDFBB79A66B46B618414ED') {
         throw 'Test JSON library checksum mismatch'
     }
-    Run javac -encoding UTF-8 --release 8 -cp "$classes;$json" -d build\tests ..\tests\AzureLoginCheck.java
-    Run java -ea -cp "build\tests;$classes;$json" dev.mobile.relay.AzureLoginCheck
+    $testPath = "$classes;$json;$markdown;$tables;$Platform"
+    Run javac -encoding UTF-8 --release 8 -cp $testPath -d build\tests ..\tests\AzureLoginCheck.java
+    Run java -ea -cp "build\tests;$testPath" dev.mobile.relay.AzureLoginCheck
     Run jar cf build\app.jar -C $classes .
-    Run "$Tools\d8.bat" --min-api 26 --lib $Platform --output build build\app.jar $zxing $markdown
+    Run "$Tools\d8.bat" --min-api 26 --lib $Platform --output build build\app.jar $zxing $markdown $tables
     $manifest = 'AndroidManifest.xml'
     if ($ReleaseKey) {
         if ($BuildNumber -lt 1 -or !$env:ANDROID_STORE_PASSWORD) { throw 'Missing release number or signing password' }

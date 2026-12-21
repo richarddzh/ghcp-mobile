@@ -5,23 +5,57 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.*;
 import android.view.View;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import org.commonmark.ext.gfm.tables.*;
 import org.commonmark.node.*;
 import org.commonmark.parser.Parser;
 
 final class Markdown {
-    private static final Parser PARSER = Parser.builder().build();
-    private final SpannableStringBuilder out = new SpannableStringBuilder();
+    static final Parser PARSER = Parser.builder().extensions(Collections.singletonList(TablesExtension.create())).build();
+    final SpannableStringBuilder out = new SpannableStringBuilder();
+    final List<Table> tables = new ArrayList<>();
+    int weight;
+
+    static final class Cell {
+        final CharSequence text;
+        final TableCell.Alignment alignment;
+        Cell(CharSequence text, TableCell.Alignment alignment) {
+            this.text = text;
+            this.alignment = alignment;
+        }
+    }
+
+    static final class Table {
+        final int position;
+        final List<List<Cell>> rows = new ArrayList<>();
+
+        Table(Node block, int position, Function<Node,CharSequence> format) {
+            this.position = position;
+            for (Node section = block.getFirstChild(); section != null; section = section.getNext()) {
+                for (Node row = section.getFirstChild(); row != null; row = row.getNext()) {
+                    List<Cell> cells = new ArrayList<>();
+                    for (Node cell = row.getFirstChild(); cell != null; cell = cell.getNext())
+                        cells.add(new Cell(format.apply(cell), ((TableCell) cell).getAlignment()));
+                    rows.add(cells);
+                }
+            }
+        }
+    }
 
     private Consumer<String> preview;
 
-    static CharSequence render(String source, Consumer<String> preview) {
+    static Markdown render(String source, Consumer<String> preview) {
         Markdown md = new Markdown();
         md.preview = preview;
         md.append(PARSER.parse(source), 0);
         while (md.out.length() > 0 && md.out.charAt(md.out.length() - 1) == '\n')
             md.out.delete(md.out.length() - 1, md.out.length());
-        return md.out;
+        md.weight = 1 + source.length();
+        return md;
     }
 
     private void style(int start, Object span) {
@@ -31,7 +65,15 @@ final class Markdown {
     private void append(Node node, int depth) {
         if (depth > 100) { out.append("…"); return; }
         int start = out.length();
-        if (node instanceof Text) out.append(((Text)node).getLiteral());
+        if (node instanceof TableBlock) {
+            tables.add(new Table(node, start, cell -> {
+                Markdown inline = new Markdown();
+                inline.preview = preview;
+                inline.append(cell, depth + 1);
+                return inline.out;
+            }));
+            out.append('\ufffc');
+        } else if (node instanceof Text) out.append(((Text)node).getLiteral());
         else if (node instanceof Code) out.append(((Code)node).getLiteral());
         else if (node instanceof FencedCodeBlock) out.append(((FencedCodeBlock)node).getLiteral());
         else if (node instanceof IndentedCodeBlock) out.append(((IndentedCodeBlock)node).getLiteral());

@@ -44,7 +44,7 @@ footer{padding-bottom:30px;color:#546277;font-size:14px}
 <main>
 <nav aria-label="安装目录">
 <a href="#prepare">01　准备环境</a>
-<a href="#host">02　电脑端依赖</a>
+<a href="#host">02　准备 Resource ID</a>
 <a href="#azure">03　配置 Azure</a>
 <a href="#install">04　启动电脑服务</a>
 <a href="#phone">05　安装 APK 与配对</a>
@@ -70,9 +70,10 @@ Set-Location .\ghcp-mobile</code></pre>
 <p>已有本地副本时进入仓库根目录即可。也可以<a href="https://github.com/richarddzh/ghcp-mobile/archive/refs/heads/main.zip">下载 ZIP</a>，解压并进入含 <code>desktop</code> 目录的文件夹。</p>
 </section>
 <section id="host">
-<h2>02　安装电脑端依赖</h2>
-<p>用运行 Copilot App 的 Windows 用户安装二维码生成库。无需管理员权限、专用 Session 或 Session ID。</p>
-<pre><code>npm ci --prefix desktop</code></pre>
+<h2>02　复制 Storage Account 的 Resource ID</h2>
+<p>在 Azure Portal 打开你的 Storage account，选择 Properties（属性），复制 Resource ID（资源 ID）。脚本会从中识别订阅、资源组、账号和所属租户。完整格式如下：</p>
+<pre><code>/subscriptions/&lt;订阅 GUID&gt;/resourceGroups/&lt;资源组&gt;/providers/Microsoft.Storage/storageAccounts/&lt;账号名&gt;</code></pre>
+<aside>从 v0.1.2 升级：先按 Ctrl+C 停止旧服务，第 04 步改用 <code>.\setup.ps1 -Rotate</code>。旧二维码和 SAS 配置不再接受。升级手机 APK，重新扫码登录一次。旧 container 和授权不会自动删除，请按原管理流程清理。</aside>
 <aside>从 v0.1.1 升级：先退出 App，将旧的 <code>%USERPROFILE%\.copilot\session-state\&lt;UUID&gt;\extensions\mobile-relay</code> 移出 extensions 目录，避免旧服务同时消费请求。安全删除旧配对文件，使用新凭据完成下面的配置。</aside>
 </section>
 <section id="azure">
@@ -80,37 +81,23 @@ Set-Location .\ghcp-mobile</code></pre>
 <ol>
 <li>在 <a href="https://portal.azure.com/">Azure Portal</a> 打开 Storage accounts，创建或选择公有云标准 StorageV2 account。使用标准 <code>blob.core.windows.net</code> endpoint，关闭 Hierarchical namespace，启用 HTTPS only，禁用 Blob 匿名访问。</li>
 <li>在 Networking 中确认电脑和手机所在网络都能访问 Blob endpoint。仅允许专用网络的 account 需要手机也能访问该网络。不要为此关闭组织的网络限制。</li>
-<li>在 Access Control (IAM) 中，确保当前登录用户有权限创建 container、访问 Blob 和取得 user delegation key。例如在该 Storage account 范围分配 <b>Storage Blob Data Contributor</b>。权限变更可能需要几分钟生效。</li>
+<li>在 Access Control (IAM) 中确认电脑账号具有资源读取权限和 Blob 数据权限，例如在该 account 范围拥有 <b>Reader</b> 和 <b>Storage Blob Data Contributor</b>。只有管理平面 Owner 或 Contributor 不一定能读写 Blob。脚本不会自动授予角色。</li>
+<li>手机可以登录同一账号。若使用同租户的其他用户，需由管理员在第 04 步生成的 container 上授予 Blob 读取和创建权限，可用 Storage Blob Data Contributor（也含覆盖和删除权限）。角色生效可能需要几分钟。</li>
 </ol>
-<p>登录后核对当前订阅。输入 account 名称，不带 URL。为每对设备使用独立、空的私有 container。若 <code>created</code> 为 <code>false</code>，先确认现有 container 是自己的专用空间。</p>
-<pre><code>az login
-az account show --query "{name:name,id:id}" -o table
-# 如需切换：az account set --subscription '订阅 ID'
-$account = (Read-Host 'Storage account name').Trim()
-$container = 'copilot-mobile'
-az storage container create --name $container --account-name $account --auth-mode login --public-access off
-if ($LASTEXITCODE) { throw 'Container creation failed' }</code></pre>
+<p>默认由脚本注册 Android public client。若组织不允许自行注册，请管理员在同租户创建单租户应用，在 Authentication → Mobile and desktop applications 添加自定义 Redirect URI <code>dev.mobile.relay://auth</code>，允许 Azure Storage 的 delegated permission <code>user_impersonation</code>，按组织策略完成同意。只需要 Application (client) ID，无需 client secret。</p>
 <aside>不需要将 account key、GitHub token 或配对文件上传到 GitHub。GitHub Pages 只提供静态说明，不接收任何配置。</aside>
 </section>
 <section id="install">
 <h2>04　首次配置和启动服务</h2>
-<p>以下命令创建两份有效期为 24 小时的 user delegation SAS。手机只读和创建（<code>rc</code>），电脑还可以写入和删除（<code>rcwd</code>）。不要把命令的敏感输出粘贴到聊天或 issue。</p>
-<pre><code>$expiry = [DateTime]::UtcNow.AddHours(24).ToString('yyyy-MM-ddTHH:mmZ')
-function New-RelaySas($permissions) {
-    $token = az storage container generate-sas --account-name $account --name $container --permissions $permissions --expiry $expiry --https-only --auth-mode login --as-user -o tsv
-    if ($LASTEXITCODE -or !$token) { throw 'SAS generation failed' }
-    "https://$account.blob.core.windows.net/$container`?$token"
-}
-try {
-    $env:RELAY_DESKTOP = New-RelaySas rcwd
-    $env:RELAY_PHONE = New-RelaySas rc
-    node .\desktop\install.mjs setup
-    if ($LASTEXITCODE) { throw 'Installation failed' }
-} finally {
-    Remove-Item Env:RELAY_DESKTOP, Env:RELAY_PHONE -ErrorAction SilentlyContinue
-}</code></pre>
+<p>用运行 Copilot App 的 Windows 用户在仓库根目录执行：</p>
+<pre><code>.\setup.ps1</code></pre>
+<ol>
+<li>粘贴 Resource ID。脚本安装依赖，复用 Azure CLI 登录；若需要登录，按提示在浏览器中完成认证。</li>
+<li>核对租户，按 Enter 确认创建单租户应用注册，或粘贴已有 Client ID。注册时脚本暂时切换 Azure CLI 订阅，完成后恢复。请记录输出的 Client ID，重试时可以复用。</li>
+<li>脚本创建独立私有 container，名称以 <code>copilot-mobile-</code> 开头，验证 Blob 读取权限，安装 extension，显示二维码并直接启动服务。首次无需再执行 start。</li>
+</ol>
 <p>配置保存在 <code>%USERPROFILE%\.copilot\mobile-relay\config.json</code>，用户级 extension 和本机密钥位于 <code>%USERPROFILE%\.copilot\extensions\mobile-relay</code>。限制其他用户读取。首次安装后完全退出并重启 Copilot App，打开普通本地 Session，按提示批准必要权限。</p>
-<h3>日常启动</h3>
+<h3>以后重新启动服务</h3>
 <pre><code>node .\desktop\install.mjs start</code></pre>
 <p>这是前台服务，保持此窗口打开，Ctrl+C 停止。看到 <code>Connected runtimes</code> 后即可使用。只需启动一个服务，已有和新开的 Session 均无需手动连接。电脑休眠、退出 App 或所有本地 runtime 停止时，轮询暂停；恢复后自动重连。</p>
 </section>
@@ -119,10 +106,11 @@ try {
 <ol>
 <li>打开 <a href="https://github.com/richarddzh/ghcp-mobile/releases/latest">GitHub 最新 Release</a>，从同一版本的 Assets 下载 <code>relay.apk</code> 和 <code>relay.apk.sha256</code>。可在 Windows 下载目录中运行下面的校验命令。</li>
 <li>在手机打开 APK，按 Android 提示允许安装，安装后可关闭该权限。以前安装过 debug 包时，需先卸载。</li>
-<li>电脑另开 Windows Terminal，在仓库根目录运行：<pre><code>node .\desktop\install.mjs qr</code></pre>如图案换行或超出屏幕，请放大窗口或缩小字体，再运行一次。</li>
-<li>打开 Copilot Relay，点击「配对电脑」→「扫描电脑二维码」，允许相机权限，对准完整图案。看到电脑名和 Session 列表后关闭二维码窗口。首次在线验证成功后，手机用 Android Keystore 加密保存配置。重新打开无需扫码。当前保存一台电脑，配对新电脑成功后替换原配置。</li>
+<li>首次使用第 04 步显示的二维码。若需再次显示，另开 Windows Terminal，在仓库根目录运行：<pre><code>node .\desktop\install.mjs qr</code></pre>若首次窗口过窄导致服务没启动，放大窗口后用 <code>node .\desktop\install.mjs start --pair</code>。</li>
+<li>看到 Connected runtimes 后，打开 Copilot Relay，点击「配对电脑」，允许相机权限并扫码。核对电脑名、container、Tenant 和 Client ID，点击「登录 Azure」。在系统浏览器选择有权限的账号，确认应用名称和访问权限，完成登录后返回客户端。</li>
+<li>首次获取 Session 列表后，手机用 Android Keystore 加密保存配置和 refresh token。重新打开无需扫码。当前保存一台电脑，配对成功后替换原配置。请保留运行服务的终端，避免共享屏幕。</li>
 </ol>
-<aside>二维码含手机 SAS 和远程控制密钥，可重复使用。只扫描自己的电脑，勿截图、录屏、共享终端或发送给他人。重新显示二维码不会撤销旧码。</aside>
+<aside>二维码不含 Azure token，但含远程控制密钥。只扫描自己的电脑，勿截图、录屏或发送给他人。重新显示二维码不会撤销旧码。</aside>
 <pre><code>$apk = Join-Path $HOME 'Downloads\relay.apk'
 $expected = ((Get-Content "$apk.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash $apk -Algorithm SHA256).Hash -ne $expected) {
@@ -143,9 +131,9 @@ if ((Get-FileHash $apk -Algorithm SHA256).Hash -ne $expected) {
 </section>
 <section id="manage">
 <h2>07　续期、更新和停用</h2>
-<p><b>授权续期：</b>示例 SAS 在 24 小时后失效。等待当前请求完成，Ctrl+C 停止服务。重新执行第 03、04 步生成新 SAS，把第 04 步的 <code>setup</code> 改成 <code>rotate</code>。这会替换配对密钥。重启服务并按第 05 步重新扫码。</p>
-<p><b>版本更新：</b>手机从 Releases 下载新版签名 APK 覆盖安装。电脑端可先在仓库根目录执行 <code>git pull --ff-only</code>，再按续期步骤重装。电脑端默认约每 3 秒轮询，每天约 28,800 次空闲读取。可在 Storage account 的 Lifecycle management 设置规则，清理 <code>copilot-mobile/replies/</code> 下超过 1 天的 Block Blob，保留去重记录至少覆盖请求有效期。</p>
-<p><b>停用或遗失设备：</b>立即停止服务并退出 App，删除第 04 步列出的两个 mobile-relay 目录，清除手机应用数据。需要立即撤销权限时联系管理员撤销 user delegation keys，这会影响同一个 account 的其他相关 SAS。重新启用前更换 container 和配对 key。</p>
+<p><b>登录过期：</b>两端自动更新 access token。若要求交互登录，电脑运行 <code>az login</code>，手机点击「配对电脑 → 重新登录 Azure」。正常续期不需要重新扫码。</p>
+<p><b>版本更新：</b>手机从 Releases 下载新版签名 APK 覆盖安装。电脑停止服务后执行 <code>git pull --ff-only</code>。需要重装 extension 或轮换密钥时执行 <code>.\setup.ps1 -Rotate</code>，复用原 Client ID。该操作会新建 container 和配对 key，需要重新扫码。确认不再使用后清理旧 container。持续轮询每天约 28,800 次空闲读取。可设置 lifecycle rule 清理实际 container 的 <code>replies/</code> 下超过 1 天的 Blob。</p>
+<p><b>停用或遗失设备：</b>立即停止服务，联系管理员撤销相关账号登录和数据访问权限，重新启用前轮换配对 key。手机「移除本机配对和登录」清除本地凭据，不退出系统浏览器。彻底卸载时退出 App，删除第 04 步的两个 mobile-relay 目录，并核对后清理专用 container 和不再使用的应用注册。</p>
 </section>
 <section id="help">
 <h2>08　故障排查</h2>
@@ -154,12 +142,12 @@ if ((Get-FileHash $apk -Algorithm SHA256).Hash -ne $expected) {
 <dd>确认使用同一 Windows 用户，重启 App 并在普通本地 Session 发一条消息。检查用户级 mobile-relay extension 是否获准加载。纯 CLI 不能提供桌面 tools。</dd>
 <dt>提示 Already configured 或 Relay already running</dt>
 <dd>配置完成后只用 start。服务已运行时直接用另一个窗口执行 qr。</dd>
-<dt>Storage HTTP 403 或 SAS 生成失败</dt>
-<dd>检查订阅、IAM、SAS 有效期、系统时间和 Storage 网络策略。确认电脑与手机访问同一个 container，且 account 使用标准 Blob endpoint。</dd>
+<dt>Azure 登录失败、Storage HTTP 401 或 403</dt>
+<dd>401 先重新登录。403 检查订阅、账号、Blob 数据角色和网络策略。应用注册失败时向管理员申请 Client ID；手机登录回调失败时核对 Redirect URI、租户和同意策略。新应用生效可能有延迟，稍后重新扫码即可。</dd>
 <dt>一直超时或 inbox 被占用</dt>
 <dd>确认服务显示 Connected runtimes，检查网络和两端时钟。手机约每 1.5 秒检查一次回执，最多 30 次。超时不会撤销请求，电脑仍可能在 5 分钟内执行。先在桌面核对，避免重复提交。过期请求在服务恢复后清除。</dd>
 <dt>列表不全、操作未确认</dt>
-<dd>检查宿主可见范围、Project 信任状态、桌面审批和组织策略。App 更新后实验性 tool 接口可能变化。记录版本及错误类型，不要公开日志中的 URL、SAS、路径或 prompt。</dd>
+<dd>检查宿主可见范围、Project 信任状态、桌面审批和组织策略。App 更新后实验性 tool 接口可能变化。记录版本及错误类型，不要公开日志中的 URL、token、路径或 prompt。</dd>
 <dt>手机提示安装包冲突</dt>
 <dd>确认 Android 版本和 APK 签名，避免降级。若已安装不同签名版本，先准备好重新配对，再卸载旧版本。</dd>
 </dl>

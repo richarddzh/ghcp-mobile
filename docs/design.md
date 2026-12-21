@@ -1,6 +1,8 @@
 # Copilot Mobile Relay 技术设计
 
-本文对应 [v0.1.2](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.2)。安装、配对和撤销步骤见[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
+本文对应 [v0.1.3](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.3)。安装、配对和撤销步骤见[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
+
+首次运行 `.\setup.ps1`，输入 Storage Account Resource ID。脚本通过 Azure CLI 查询订阅所属租户并校验 Blob endpoint，提示创建或复用单租户 Android public client，创建独立私有 container，安装 extension 并启动服务。脚本不分配 Azure 角色。旧版配置需通过 `.\setup.ps1 -Rotate` 更换。
 
 ## 1. 结论
 
@@ -49,12 +51,12 @@ flowchart LR
 
 | 边界 | 实现及限制 |
 |---|---|
-| Storage 访问 | 两个 HTTPS container SAS。手机为 `rc`，电脑为 `rcwd`。不将 Storage account key 或 GitHub 登录凭据交给手机。SAS 对整个 container 生效，因此每对设备独占一个 container。 |
+| Storage 访问 | 电脑通过 `AzureCliCredential` 获取 Storage access token。Android 使用系统浏览器、Authorization Code + PKCE 和 `dev.mobile.relay://auth` 回调，请求 Azure Storage `user_impersonation` 和 `offline_access`。双方通过 HTTPS Bearer token 访问 Blob，实际权限由登录用户的 Azure RBAC 决定。 |
 | 数据内容 | 安装器生成 32 字节随机 key。AES-256-GCM 使用 12 字节随机 nonce 和 16 字节 tag，AAD 绑定协议版本与 Blob 路径。Storage 仍可观察访问时间、长度和请求 ID。 |
-| 设备配对 | `%USERPROFILE%\.copilot\mobile-relay\config.json` 依赖本机文件权限。`qr` 输出版本号、电脑名、手机 SAS URL 和配对 key。手机本地解码，成功获取列表后才用 Android Keystore 加密保存，替换上一台电脑。保留旧 JSON 文件导入入口。 |
+| 设备配对 | `%USERPROFILE%\.copilot\mobile-relay\config.json` 依赖本机文件权限。二维码包含版本号、电脑名、无查询参数的 container URL、Tenant ID、Client ID 和配对 key，不含 Azure token。手机成功获取列表后才用 Android Keystore 保护的密钥加密保存配置和 refresh token，替换上一台电脑。 |
 | 操作权限 | 电脑只分派 `list`、`send`、`create`。没有任意 RPC、shell 或远程批准接口。但 prompt 可以触发目标 Session 已获授权的操作，配对文件应按远程控制凭据保护。 |
 
-SAS 到期后需要重新配对。手机丢失时先停止服务，再撤销访问并轮换 key。删除本机配置无法使已复制的凭据失效。对于公司代码，还需确认组织允许将这些加密数据放入选定的 Storage account。
+登录过期可单独重新登录，无需更换配对 key。手机丢失时先停止服务，再撤销访问并轮换 key。删除本机配置无法使已复制的凭据失效。对于公司代码，还需确认组织允许将这些加密数据放入选定的 Storage account。
 
 ## 5. 故障处理和成本
 
@@ -63,7 +65,7 @@ SAS 到期后需要重新配对。手机丢失时先停止服务，再撤销访�
 | 电脑离线 | 请求保留在 `inbox`。若电脑在有效窗口内恢复，仍可能执行。超过 5 分钟的请求会在下次轮询时丢弃。 |
 | 手机超时或进程退出 | 不自动撤销，也不自动重发。手机未持久化未完成请求的 ID，重新进入后需在桌面核对。 |
 | 电脑写入 `pending` 后崩溃 | 同一 ID 不再调用 App。可能尚未执行，也可能已执行但回执丢失。此处优先防止重复创建 Session，无法保证每条请求都执行一次。 |
-| SAS 过期、权限不足 | 手机提示 HTTP 403；电脑轮询失败后逐步退避到最多 60 秒。检查双方 SAS 和系统时钟。 |
+| 登录失效、权限不足 | HTTP 401 时检查登录状态，403 时检查 Blob 数据角色和网络策略。电脑轮询失败后逐步退避到最多 60 秒。 |
 | App 升级或拒绝调用 | 返回未确认状态，检查 extension 日志和桌面提示。不要把未确认当作操作未发生。 |
 
 持续空闲轮询每天约 28,800 次 Blob 读取。每次正常请求还包含创建请求、写入两次回执、删除请求及手机轮询。实际费用取决于区域、冗余方式和交易单价。建议用 lifecycle rule 清理 `replies/` 下超过一天的记录，保留时间需覆盖请求有效窗口。
@@ -72,6 +74,8 @@ SAS 到期后需要重新配对。手机丢失时先停止服务，再撤销访�
 
 | 文件 | 职责 |
 |---|---|
+| [setup.ps1](../setup.ps1) | 解析 Resource ID、验证 Azure 资源、配置应用注册与 container、启动服务 |
+| [AzureLogin.java](../android/src/AzureLogin.java) | 浏览器登录、回调校验、token 交换与刷新 |
 | [desktop/install.mjs](../desktop/install.mjs) | `setup`、`start`、`qr`、`rotate`，集中轮询与退避 |
 | [desktop/extension.mjs](../desktop/extension.mjs) / [bridge.mjs](../desktop/bridge.mjs) | 自动接入、本机 IPC 和多 runtime 路由 |
 | [ScanActivity.java](../android/src/ScanActivity.java) | 相机预览、ZXing 本地解码 |
@@ -84,11 +88,11 @@ SAS 到期后需要重新配对。手机丢失时先停止服务，再撤销访�
 
 本机 App 重新加载后发现用户级 extension，经 Windows named pipe 调用 `list_sessions_and_chats` 和 `list_repositories`，返回 7 个 Session、5 个 Project，其中 1 个只读。探测没有向这些 Session 发送指令，结束后已移除临时 extension。
 
-[自动化测试](../tests/relay.test.mjs) 的 7 个用例均通过，覆盖多 runtime 路由与断线、列表字段过滤、并发与重复请求、创建参数、过期与篡改、Storage HTTP 状态，以及 Java 和 Node 双向加解密。另用模拟 SAS 生成终端二维码，将字符还原为像素后用 ZXing 解码并检查 Android 配置解析。Android APK 的最低版本是 API 26，目标版本是 API 35。
+[自动化测试](../tests/relay.test.mjs) 覆盖多 runtime 路由与断线、列表字段过滤、并发与重复请求、创建参数、过期与篡改、Storage HTTP 状态，以及 Java 和 Node 双向加解密。[配置测试](../tests/setup.test.ps1) 模拟 Azure CLI，[登录测试](../tests/AzureLoginCheck.java) 模拟 token endpoint，覆盖 PKCE、state 和凭据刷新。Android APK 的最低版本是 API 26，目标版本是 API 35。
 
 **部署前仍需实机验收。** 使用专用测试 Project 和私有 container，手机关闭 Wi-Fi 后通过蜂窝网络完成以下检查：
 
 1. 扫码后重开客户端，确认无需再次配对；对照桌面列表，检查单入口和多入口时的只读状态。
 2. 向测试 Session 发送一条无副作用的指令，在桌面确认消息只出现一次且目标正确。
 3. 选择测试 Project 新建 Session，确认桌面出现一个新 Session，首条 prompt 正确，手机刷新后可见。
-4. 暂停桌面服务超过 5 分钟再恢复，确认过期指令未执行；更换过期 SAS 后重新配对，确认能够恢复通信。
+4. 暂停桌面服务超过 5 分钟再恢复，确认过期指令未执行；登录过期后分别重新登录，确认无需扫码即可恢复通信。

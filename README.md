@@ -10,40 +10,23 @@
 
 使用 Windows、Node.js 22+ 和已登录的 [GitHub Copilot App](https://github.com/github/app)。服务依赖随 App 提供的实验性 `@microsoft/copilot-sdk/extension`、`session.rpc.tools.execute` 和桌面 tools，纯 Copilot CLI 无法替代。
 
-在 Azure 公有云选择专用 StorageV2 account，要求 HTTPS、禁用匿名 Blob 访问，允许手机和电脑访问 Blob endpoint。使用非 HNS account，不要给这个 container 开启不可变保留策略。每台电脑和手机组合使用独立的空 container。下例使用 Azure CLI 的 user delegation SAS；登录账户需要相应 Blob 数据权限和获取 delegation key 的权限，例如在 account 范围授予 Storage Blob Data Contributor。
+安装 Azure CLI，准备双方网络可达的 Azure 公有云 StorageV2 account。电脑账号需能读取资源、创建私有 container、读写和删除 Blob。可在 account 范围授予 Reader 和 Storage Blob Data Contributor。手机可以登录同一账号。两端分别使用 Microsoft Entra ID，不使用 SAS 或 account key。
 
-在仓库根目录运行 PowerShell，替换 account 名称。不要分享二维码、SAS 或 `config.json`。
+在仓库根目录运行 PowerShell，粘贴 Azure Portal → Storage account → Properties → Resource ID。
 
 ```powershell
-npm ci --prefix desktop
-az login
-$account = 'yourstorageaccount'
-$container = 'copilot-mobile'
-az storage container create --name $container --account-name $account --auth-mode login --public-access off
-if ($LASTEXITCODE) { throw 'Container creation failed' }
-$expiry = [DateTime]::UtcNow.AddHours(24).ToString('yyyy-MM-ddTHH:mmZ')
-function New-RelaySas($permissions) {
-    $token = az storage container generate-sas --account-name $account --name $container --permissions $permissions --expiry $expiry --https-only --auth-mode login --as-user -o tsv
-    if ($LASTEXITCODE -or !$token) { throw 'SAS generation failed' }
-    "https://$account.blob.core.windows.net/$container`?$token"
-}
-try {
-    $env:RELAY_DESKTOP = New-RelaySas rcwd
-    $env:RELAY_PHONE = New-RelaySas rc
-    node .\desktop\install.mjs setup
-    if ($LASTEXITCODE) { throw 'Installation failed' }
-} finally {
-    Remove-Item Env:RELAY_DESKTOP, Env:RELAY_PHONE -ErrorAction SilentlyContinue
-}
+.\setup.ps1
 ```
 
-安装器写入 `%USERPROFILE%\.copilot\mobile-relay\config.json` 和 `%USERPROFILE%\.copilot\extensions\mobile-relay`。限制其他用户读取。首次安装后重启 App，打开普通本地 Session。运行以下命令，保持窗口开启。以后只需启动这一个服务。
+脚本会按需启动 Azure 登录。按 Enter 确认创建单租户 Android 应用注册，或粘贴管理员提供的 Client ID。脚本会创建私有 container，安装用户级 extension，启动服务并显示二维码。重启 Copilot App，打开普通本地 Session。看到 `Connected runtimes` 后，手机点击「配对电脑」，扫码、核对信息并在浏览器登录 Azure。不要分享二维码或 `config.json`。
+
+从 v0.1.2 升级先停止旧服务，运行 `.\setup.ps1 -Rotate` 并重新扫码。之后日常启动只需：
 
 ```powershell
 node .\desktop\install.mjs start
 ```
 
-看到 `Connected runtimes` 后，在另一个终端的仓库根目录执行 `node .\desktop\install.mjs qr`。手机点击「配对电脑 → 扫描电脑二维码」。成功获取列表后，Android Keystore 保护的配置会自动保存。关闭二维码窗口，之后打开客户端即可刷新。
+如需再次显示二维码，在另一个终端的仓库根目录执行 `node .\desktop\install.mjs qr`。手机首次获取列表后用 Android Keystore 加密保存配置和 refresh token。
 
 ## 2. 构建和配对 Android
 
@@ -80,10 +63,10 @@ sequenceDiagram
 ```
 
 - 每个请求包含随机 UUID、Unix 毫秒时间戳和 `op`。`list` 调用 `list_sessions_and_chats` 和 `list_repositories`；`send` 校验 `target` 后调用 `send_session_message`；`create` 校验 Project 后调用 `create_session`，使用 `interactive` kickoff。`prompt` 上限 8000 个 UTF-16 code units。手机不能指定任意 tool、工作目录或 shell 命令。发送给已有 Session 的指令继承其当前权限和模式，可能导致文件修改或其他操作。
-- 安装器生成随机 256-bit key。双方使用 AES-GCM，格式为 12 字节 nonce、UTF-8 JSON 密文、16 字节 tag，AAD 为 `relay-v1:<blob path>`。Storage 仍可看到访问时间、大小和随机 ID。列表只传名称、标识、分组和 host 标记，操作回执可能包含路径等信息。手机 SAS 仅有读取和创建权限，电脑可读、创建、写、删除；两端均不需要 account key。持有完整配对信息的人可向 App 发送指令。
+- 安装器生成随机 256-bit key。双方使用 AES-GCM，格式为 12 字节 nonce、UTF-8 JSON 密文、16 字节 tag，AAD 为 `relay-v1:<blob path>`。Storage 仍可看到访问时间、大小和随机 ID。二维码不含 Azure token。能访问 container 且持有配对 key 的人可向 App 发送指令。
 - 每次只接受一个请求。电脑约每 3 秒轮询一次，空闲时每天约 28,800 次读取，按 Azure 费率计费。手机每 1.5 秒检查一次，最多 30 次。请求在 5 分钟窗口内有效，需同步两端时钟。离线时 inbox 被占用，恢复后服务会清掉过期或无法认证的请求。首条请求可能超时后才被执行。关闭手机界面不会撤回请求。
-- `replies/{id}` 同时作为去重记录。先写 `pending` 再调用 App，避免进程重启后重复提交同一 ID。若中途崩溃，可能没有执行，也可能执行后未回写；不会自动重发。看到超时、未确认或 `pending` 时先到桌面核对，再决定是否重新提交。App 接收消息不代表任务完成。建议为 `copilot-mobile/replies/` 配置超过 1 天自动删除的 Blob lifecycle rule，勿在有效窗口内删除去重记录。过期 SAS 返回 403；检查权限、网络和时钟。
-- 示例授权有效期 24 小时。续期先按 Ctrl+C 停止服务，重新生成 SAS，将 `setup` 改为 `rotate`，重启服务并重新扫码。停用或设备遗失时按[安装指南](https://richarddzh.github.io/ghcp-mobile/#manage)撤销授权。
+- `replies/{id}` 同时作为去重记录。先写 `pending` 再调用 App，避免进程重启后重复提交同一 ID。若中途崩溃，可能没有执行，也可能执行后未回写；不会自动重发。看到超时、未确认或 `pending` 时先到桌面核对，再决定是否重新提交。建议为实际 container 的 `replies/` 配置超过 1 天自动删除的 Blob lifecycle rule。
+- 登录失效时电脑执行 `az login`，手机点击「配对电脑 → 重新登录 Azure」。停用或设备遗失时按[安装指南](https://richarddzh.github.io/ghcp-mobile/#manage)撤销授权。
 
 ## 开发验证
 
@@ -91,4 +74,4 @@ sequenceDiagram
 
 JDK 17 的 `java`、`javac` 在 PATH 中时，运行 `node --test tests\relay.test.mjs`。测试用内存 Blob 和模拟 App 覆盖调用参数、并发去重、过期和篡改，使用真实 Java 与 Node 加解密互通。`android\build.ps1` 会校验 APK 签名。实际部署还需用自己的 Storage 和手机按上面的流程联调。App 更新后若返回格式或 tool 可用性改变，先检查 `desktop\relay.mjs` 的 `call`、`list` 和 `dispatch`。
 
-参考：[App 公开仓库](https://github.com/github/app)、[Put Blob](https://learn.microsoft.com/rest/api/storageservices/put-blob)、[User delegation SAS](https://learn.microsoft.com/rest/api/storageservices/create-user-delegation-sas)。公开仓库提供安装和更新信息；本实现的桌面接口依据本机 App 附带的 SDK 声明及实际 tool 输出。
+参考：[App 公开仓库](https://github.com/github/app)、[Put Blob](https://learn.microsoft.com/rest/api/storageservices/put-blob)、[Microsoft Entra ID 访问 Blob](https://learn.microsoft.com/azure/storage/blobs/authorize-access-azure-active-directory)。

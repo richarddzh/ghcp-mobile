@@ -43,7 +43,7 @@ footer{padding:0 0 36px}
 <header><div>
 <small>GHCP-MOBILE &nbsp; / &nbsp; ANDROID + WINDOWS &nbsp; / &nbsp; V0.1</small>
 <h1>Copilot Mobile Relay</h1>
-<p>中文设计与实现报告 · v0.1.2 · 2026 年 12 月 21 日</p>
+<p>中文设计与实现报告 · v0.1.3 · 2026 年 12 月 21 日</p>
 <p>手机通过 Azure Blob Storage 向自己的电脑发送指令。电脑保留 GitHub Copilot App 的登录状态、Session 和工作目录，无需开放入站端口。</p>
 </div></header>
 <main>
@@ -66,7 +66,8 @@ footer{padding:0 0 36px}
 <div class="node"><b>Windows 单机服务</b><span>读取指令 · 写入回执</span></div>
 </div>
 <p>箭头表示 HTTPS 连接的发起方向。两端只访问 Storage，手机使用蜂窝网络、电脑位于家庭路由器或公司 NAT 后时，双方仍可通过同一个 container 交换数据，前提是网络策略允许访问该 endpoint。</p>
-<p>电脑执行一次 <code>setup</code> 安装用户级 extension。日常只运行 <code>node .\desktop\install.mjs start</code>。本地 runtime 自动通过 Windows named pipe 接入，服务统一轮询 Azure，无需逐个配置 Session。电脑休眠、退出 App 或所有本地 runtime 停止时，轮询暂停。</p>
+<p>在电脑运行 <code>.\setup.ps1</code>，粘贴 Storage Account Resource ID。脚本通过 Azure CLI 确认订阅、租户和 Blob 地址，提示创建或复用 Android 应用注册，创建私有 container，安装用户级 extension，显示二维码并启动服务。</p>
+<p>日常只运行 <code>node .\desktop\install.mjs start</code>。本地 runtime 自动通过 Windows named pipe 接入，服务统一轮询 Azure，无需逐个配置 Session。电脑休眠、退出 App 或所有本地 runtime 停止时，轮询暂停。</p>
 </section>
 <section>
 <h2><span class="num">03</span>手机上可以做什么</h2>
@@ -92,26 +93,26 @@ footer{padding:0 0 36px}
 <section>
 <h2><span class="num">05</span>安全和运维</h2>
 <table><tbody>
-<tr><td>设备配对</td><td>每对设备独占一个私有 container。电脑运行 <code>node .\desktop\install.mjs qr</code>，手机扫码并成功获取列表后，在 Android Keystore 保护下保存配置。二维码含手机 SAS 和 256-bit 配对 key，不能公开。</td></tr>
-<tr><td>访问控制</td><td>手机 SAS 仅可读取和创建，电脑 SAS 可读、创建、写、删除。手机无需 GitHub 凭据或 Storage account key。持有完整配对信息的人能够发出指令，设备遗失时应停用服务、撤销授权并轮换 key。</td></tr>
+<tr><td>设备配对</td><td>二维码包含电脑名、container URL、Tenant ID、Client ID 和 256-bit 配对 key，不包含 Azure token，仍需保密。手机扫码登录并取得列表后，在 Android Keystore 保护下加密保存配置和 refresh token。</td></tr>
+<tr><td>访问控制</td><td>电脑复用 Azure CLI 登录，手机通过系统浏览器使用 Microsoft Entra ID 和 Authorization Code + PKCE 登录。电脑需要读取资源、创建 container 和读写删除 Blob，手机需要读取和创建 Blob。管理员通过 Azure RBAC 控制数据权限。设备遗失时应停用服务、撤销授权并轮换 key。</td></tr>
 <tr><td>数据保护</td><td>HTTPS 传输，AES-256-GCM 加密，认证数据绑定 Blob 路径。Storage 仍可见大小、访问时间和随机 ID。电脑配置依赖本机用户目录权限。</td></tr>
-<tr><td>成本与清理</td><td>持续空闲轮询每天约 28,800 次读取，另有请求和回执读写。建议设置 lifecycle rule 清理超过一天的回执。SAS 到期后需要重新配对。</td></tr>
+<tr><td>成本与清理</td><td>持续空闲轮询每天约 28,800 次读取，另有请求和回执读写。建议设置 lifecycle rule 清理超过一天的回执。轮换配对后需单独清理旧 container。</td></tr>
 <tr><td>兼容性</td><td><code>session.rpc.tools.execute</code> 是实验性接口。App 升级后需复查 tool 可用性、列表格式及权限。组织策略可能限制 extension 或 Storage 访问。</td></tr>
 </tbody></table>
 </section>
 <section>
 <h2><span class="num">06</span>验证记录与验收步骤</h2>
-<p>已通过 7 个自动化用例，覆盖多入口路由、断线、字段过滤、并发去重、创建参数、过期与篡改、Storage HTTP 响应和 Java / Node 双向加解密。已用 ZXing 解码从终端字符还原的二维码，验证配置解析。APK 已通过签名校验，目标平台为 Android API 35。</p>
+<p>自动化用例覆盖多入口路由、断线、字段过滤、并发去重、创建参数、过期与篡改、Storage HTTP 响应和 Java / Node 双向加解密。安装与登录流程使用模拟 Azure CLI 和 token endpoint 验证。APK 已通过签名校验，目标平台为 Android API 35。</p>
 <h3>实际部署后需要确认</h3>
 <ol>
-<li>手机切换至蜂窝网络，扫码后对照桌面 Session 列表。重开客户端，确认无需重新扫码。</li>
+<li>在实际租户确认应用注册、用户同意和 Blob 数据权限。手机切换至蜂窝网络，扫码并完成浏览器登录，对照桌面 Session 列表。重开客户端，确认无需重新扫码。</li>
 <li>向测试 Session 发送「只回复 OK，不修改文件」，确认只有指定目标收到一次消息。</li>
 <li>在测试 Project 新建 Session，核对桌面首条 prompt，刷新手机列表确认新增项。</li>
-<li>暂停服务超过 5 分钟后恢复，确认过期请求被丢弃；验证 SAS 到期后的提示和重新配对流程。</li>
+<li>暂停服务超过 5 分钟后恢复，确认过期请求被丢弃；验证登录失效后无需重新扫码即可登录。</li>
 </ol>
 </section>
 </main>
-<footer>实现版本 <a href="https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.2">v0.1.2</a>
+<footer>实现版本 <a href="https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.3">v0.1.3</a>
  · <a href="https://github.com/richarddzh/ghcp-mobile/blob/main/docs/design.md">技术设计与代码索引</a>
  · <a href="https://github.com/richarddzh/ghcp-mobile#readme">部署说明</a>
  · <a href="https://github.com/github/app">GitHub Copilot App</a></footer>

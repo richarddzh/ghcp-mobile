@@ -15,9 +15,16 @@ try {
     $classes = "build\classes"
     if (Test-Path $classes) { Get-ChildItem $classes -Recurse -Filter '*.class' | Remove-Item }
     New-Item -ItemType Directory -Force $classes | Out-Null
-    Run javac -encoding UTF-8 --release 8 -cp $Platform -d $classes src\MainActivity.java src\Relay.java src\Envelope.java
+    $zxing = 'build\core-3.5.3.jar'
+    if (!(Test-Path $zxing)) {
+        Invoke-WebRequest 'https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar' -OutFile $zxing
+    }
+    if ((Get-FileHash $zxing).Hash -ne '8D8064C1636FDAEF7189DD9055C7D59950A8940A12F2293956446EC3C109FD82') {
+        throw 'ZXing checksum mismatch'
+    }
+    Run javac -encoding UTF-8 --release 8 -cp "$Platform;$zxing" -d $classes src\MainActivity.java src\Relay.java src\Envelope.java src\ScanActivity.java
     Run jar cf build\app.jar -C $classes .
-    Run "$Tools\d8.bat" --min-api 26 --lib $Platform --output build build\app.jar
+    Run "$Tools\d8.bat" --min-api 26 --lib $Platform --output build build\app.jar $zxing
     $manifest = 'AndroidManifest.xml'
     if ($ReleaseKey) {
         if ($BuildNumber -lt 1 -or !$env:ANDROID_STORE_PASSWORD) { throw 'Missing release number or signing password' }

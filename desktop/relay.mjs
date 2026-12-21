@@ -78,7 +78,7 @@ export async function dispatch(session, { op, target, prompt }) {
   throw Error('Unsupported operation or target');
 }
 
-export async function poll(blob, key, session, now = Date.now) {
+export async function poll(blob, key, execute, now = Date.now) {
   const item = await blob('GET', inbox);
   if (!item) return;
   if (!item.etag) throw Error('Missing inbox ETag');
@@ -100,7 +100,7 @@ export async function poll(blob, key, session, now = Date.now) {
   if (!claim.etag) throw Error('Missing claim ETag');
   let reply;
   try {
-    reply = encode({ status: 'ok', ...await dispatch(session, cmd) });
+    reply = encode({ status: 'ok', ...await execute(cmd) });
     if (reply.length > 4194304) throw Error('Result too large');
   } catch (error) {
     console.error('App dispatch failed:', error.name);

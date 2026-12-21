@@ -14,6 +14,7 @@ import android.view.WindowManager;
 import android.widget.*;
 import java.io.File;
 import java.nio.file.Files;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -26,7 +27,7 @@ public final class MainActivity extends Activity {
     private static final int INK = 0xff172337, BLUE = 0xff1857bc, MUTED = 0xff52647a;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private LinearLayout rows;
-    private TextView status;
+    private TextView status, machine;
     private Button connect, refresh, create;
     private ProgressBar progress;
     private Relay relay;
@@ -68,9 +69,15 @@ public final class MainActivity extends Activity {
         TextView title = text("Sessions", 30, INK);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         page.addView(title);
+        machine = text("尚未配对电脑", 15, MUTED);
+        page.addView(machine);
         LinearLayout actions = new LinearLayout(this);
-        connect = button("配对", v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 1));
+        connect = button("配对电脑", v -> new AlertDialog.Builder(this).setTitle("配对电脑")
+                .setItems(new String[]{"扫描电脑二维码", "导入 pairing.json"}, (dialog, index) -> {
+                    if (index == 0) startActivityForResult(new Intent(this, ScanActivity.class), 2);
+                    else startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 1);
+                }).show());
         refresh = button("刷新", v -> submit("list", null, null));
         create = button("新建 Session", v -> chooseProject());
         actions.addView(connect);
@@ -90,7 +97,7 @@ public final class MainActivity extends Activity {
         setContentView(page);
         config = new File(getNoBackupFilesDir(), "pairing.bin");
         if (config.exists()) load(null);
-        else update(false, "从电脑安全传入 pairing.json，点击「配对」选择文件。");
+        else update(false, "点击「配对电脑」扫描服务端二维码，即可浏览该电脑的 Session。");
     }
 
     private void update(boolean running, String message) {
@@ -104,7 +111,9 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == 1 && result == RESULT_OK && data != null && data.getData() != null) load(data);
+        if (result != RESULT_OK || data == null) return;
+        if (request == 1 && data.getData() != null) load(new Intent().setData(data.getData()));
+        if (request == 2 && data.hasExtra("pairing")) load(data);
     }
 
     private SecretKey deviceKey() throws Exception {
@@ -122,19 +131,33 @@ public final class MainActivity extends Activity {
         worker.execute(() -> {
             try {
                 SecretKey local = deviceKey();
-                byte[] bytes = file == null ? Envelope.decrypt(local, "device", Files.readAllBytes(config.toPath()))
-                        : Relay.read(getContentResolver().openInputStream(file.getData()), 16384);
-                Relay next = new Relay(bytes);
-                if (file != null) Files.write(config.toPath(), Envelope.encrypt(local, "device", bytes));
+                byte[] bytes;
+                if (file == null) bytes = Envelope.decrypt(local, "device", Files.readAllBytes(config.toPath()));
+                else if (file.hasExtra("pairing")) {
+                    String payload = file.getStringExtra("pairing");
+                    bytes = payload.getBytes(StandardCharsets.UTF_8);
+                } else bytes = Relay.read(getContentResolver().openInputStream(file.getData()), 16384);
+                Relay next = new Relay(bytes, file != null && file.hasExtra("pairing"));
+                JSONObject first = null;
+                if (file != null) {
+                    first = next.execute(new JSONObject().put("op", "list"));
+                    first.getJSONArray("sessions");
+                    first.getJSONArray("projects");
+                    Files.write(config.toPath(), Envelope.encrypt(local, "device", bytes));
+                }
+                JSONObject verified = first;
                 runOnUiThread(() -> {
                     if (isDestroyed()) return;
                     relay = next;
+                    machine.setText("电脑 · " + next.machine);
                     rows.removeAllViews();
                     projects = new JSONArray();
-                    submit("list", null, null);
+                    if (verified == null) submit("list", null, null);
+                    else render(verified.optJSONArray("sessions"), verified.optJSONArray("projects"));
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> update(false, "无法读取配对信息，请重新导入 pairing.json。"));
+                String message = e instanceof Relay.Notice ? e.getMessage() : "配对失败，请检查二维码、桌面服务和网络。";
+                runOnUiThread(() -> update(false, message));
             }
         });
     }
@@ -208,7 +231,7 @@ public final class MainActivity extends Activity {
             row.setPadding(dp(14), dp(10), dp(14), dp(10));
             row.setBackgroundColor(0xffffffff);
             boolean host = item.optBoolean("host");
-            row.addView(text(item.optString("group") + (host ? "   /   Relay · 只读" : "   /   发送指令  ›"), 13, host ? MUTED : BLUE));
+            row.addView(text(item.optString("group") + (host ? "   /   当前唯一运行入口 · 只读" : "   /   发送指令  ›"), 13, host ? MUTED : BLUE));
             row.addView(text(label(item), 17, INK));
             if (!host) row.setOnClickListener(v -> compose("send", item));
             LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);

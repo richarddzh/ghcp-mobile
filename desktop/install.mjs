@@ -1,27 +1,97 @@
 import { randomBytes } from 'node:crypto';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
-import { copyFile, mkdir, writeFile, access } from 'node:fs/promises';
-import { storage } from './relay.mjs';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { storage, poll } from './relay.mjs';
+import { pipeName, serve } from './bridge.mjs';
 
-const host = process.argv[2];
-if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(host)) throw Error('Expected host session UUID');
-const root = join(homedir(), '.copilot', 'session-state', host);
-await access(root);
+const root = join(homedir(), '.copilot');
 const dir = join(root, 'extensions', 'mobile-relay');
-const desktop = process.env.RELAY_DESKTOP;
-const mobile = process.env.RELAY_PHONE;
-storage(desktop);
-storage(mobile);
-const pc = new URL(desktop);
-const phone = new URL(mobile);
-if (pc.origin + pc.pathname !== phone.origin + phone.pathname ||
-    phone.searchParams.get('sp') !== 'rc' || pc.searchParams.get('sp') !== 'rcwd' ||
-    [pc, phone].some(u => u.searchParams.get('sr') !== 'c')) throw Error('Expected matching container SAS: rcwd / rc');
-const key = randomBytes(32).toString('base64');
-await mkdir(join(root, 'extensions'), { recursive: true });
-await mkdir(dir);
-await writeFile(join(dir, 'config.json'), JSON.stringify({ host, key, url: desktop }), { mode: 0o600 });
-await writeFile(join(root, 'pairing.json'), JSON.stringify({ key, url: mobile }), { flag: 'wx', mode: 0o600 });
-for (const file of ['relay.mjs', 'extension.mjs']) await copyFile(new URL(file, import.meta.url), join(dir, file));
-console.log('Import on phone, then delete:', join(root, 'pairing.json'));
+const configPath = join(root, 'mobile-relay', 'config.json');
+const localKey = join(dir, 'bridge.key');
+const action = process.argv[2];
+
+async function install() {
+  const desktop = process.env.RELAY_DESKTOP;
+  const mobile = process.env.RELAY_PHONE;
+  storage(desktop);
+  storage(mobile);
+  const pc = new URL(desktop);
+  const phone = new URL(mobile);
+  if (pc.origin + pc.pathname !== phone.origin + phone.pathname ||
+      phone.searchParams.get('sp') !== 'rc' || pc.searchParams.get('sp') !== 'rcwd' ||
+      [pc, phone].some(u => u.searchParams.get('sr') !== 'c')) throw Error('Expected matching container SAS: rcwd / rc');
+  await mkdir(join(root, 'mobile-relay'), { recursive: true, mode: 0o700 });
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  try {
+    await writeFile(localKey, randomBytes(32), { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  for (const file of ['relay.mjs', 'bridge.mjs', 'extension.mjs']) {
+    await copyFile(new URL(file, import.meta.url), join(dir, file));
+  }
+  const config = { machine: hostname(), key: randomBytes(32).toString('base64'), desktop, mobile };
+  await writeFile(configPath, JSON.stringify(config), { flag: action === 'rotate' ? 'w' : 'wx', mode: 0o600 });
+  console.log('Installed. Restart Copilot App, then run: node desktop\\install.mjs start');
+}
+
+function renderQr(QRCode, payload) {
+  const { modules } = QRCode.create(payload, { errorCorrectionLevel: 'M' });
+  const size = modules.size;
+  const black = (x, y) => x >= 0 && y >= 0 && x < size && y < size && modules.get(y, x);
+  // Full four-module quiet zone, two square modules per terminal cell.
+  const lines = [];
+  for (let y = -4; y < size + 4; y += 2) {
+    let line = '';
+    for (let x = -4; x < size + 4; x++) {
+      line += black(x, y) ? (black(x, y + 1) ? '█' : '▀') : (black(x, y + 1) ? '▄' : ' ');
+    }
+    lines.push(`\x1b[30;47m${line}\x1b[0m`);
+  }
+  if (process.stdout.columns <= size + 8) throw Error(`Widen terminal to ${size + 9} columns or more`);
+  return lines.join('\n');
+}
+
+async function main() {
+  if (action === 'setup' || action === 'rotate') return install();
+  if (!['start', 'qr'].includes(action)) throw Error('Usage: node desktop\\install.mjs setup|start|qr|rotate');
+  const { machine, key, desktop, mobile } = JSON.parse(await readFile(configPath, 'utf8'));
+  const bytes = Buffer.from(key, 'base64');
+  if (bytes.length !== 32) throw Error('Invalid pairing key');
+  if (action === 'qr') {
+    const { default: QRCode } = await import('qrcode');
+    const payload = JSON.stringify({ version: 1, machine, key, url: mobile });
+    console.log('Private pairing QR - do not share or record. Machine:', machine);
+    console.log(renderQr(QRCode, payload));
+    return;
+  }
+  const ipc = await readFile(localKey);
+  if (ipc.length !== 32) throw Error('Invalid local bridge key');
+  const blob = storage(desktop);
+  const bridge = await serve(pipeName(ipc), ipc);
+  console.log('Relay started:', machine, '- Ctrl+C to stop');
+  let delay = 3000;
+  let count = -1;
+  for (;;) {
+    if (bridge.size !== count) {
+      count = bridge.size;
+      console.log(count ? `Connected runtimes: ${count}` : 'Waiting for Copilot App. Open a local session.');
+    }
+    try {
+      if (count) await poll(blob, bytes, bridge.execute);
+      delay = 3000;
+    } catch (error) {
+      console.error(/^Storage |^Discarded /.test(error.message) ? error.message : `Relay failed: ${error.name}`);
+      delay = Math.min(60000, delay * 2);
+    }
+    await sleep(delay);
+  }
+}
+main().catch(error => {
+  console.error(error.code === 'EADDRINUSE' ? 'Relay already running' :
+    error.code === 'EEXIST' ? 'Already configured. Use start, or rotate to replace pairing.' :
+    error.code === 'ENOENT' ? 'Configuration missing. Run setup first.' : error.message);
+  process.exitCode = 1;
+});

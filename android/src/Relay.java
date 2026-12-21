@@ -10,16 +10,22 @@ import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONObject;
 
 final class Relay {
+    final String machine;
     private final String container, sas;
     private final SecretKeySpec key;
 
-    Relay(byte[] config) throws Exception {
+    Relay(byte[] config, boolean scanned) throws Exception {
+        if (config.length > 16384) throw new Notice("配对信息过长");
         JSONObject json = new JSONObject(new String(config, StandardCharsets.UTF_8));
+        if ((scanned || json.has("version")) && !Integer.valueOf(1).equals(json.opt("version")))
+            throw new Notice("不支持的配对版本");
         String url = json.getString("url");
         if (!url.matches("https://[a-z0-9]{3,24}\\.blob\\.core\\.windows\\.net/[a-z0-9-]{3,63}\\?[^#\\s]+"))
             throw new IOException("Invalid container");
         int split = url.indexOf('?');
         container = url.substring(0, split);
+        machine = json.optString("machine", new URL(container).getHost());
+        if (machine.trim().isEmpty() || machine.length() > 255) throw new IOException("Invalid machine");
         sas = url.substring(split);
         byte[] bytes = Base64.getDecoder().decode(json.getString("key"));
         if (bytes.length != 32) throw new IOException("Invalid key");

@@ -6,6 +6,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dispatch, open, poll, seal, storage } from '../desktop/relay.mjs';
+import { attach, pipeName, serve } from '../desktop/bridge.mjs';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 function fixture() {
   const key = randomBytes(32);
@@ -28,11 +30,48 @@ function fixture() {
     files.set(path, item);
     return item;
   };
-  const run = () => poll(blob, key, session);
+  const run = () => poll(blob, key, cmd => dispatch(session, cmd));
   const put = cmd => blob('PUT', 'inbox', seal(key, 'inbox', cmd));
   const read = id => open(key, `replies/${id}`, files.get(`replies/${id}`).data);
   return { calls, run, put, read, files, session };
 }
+
+test('one bridge routes around the target and updates read-only status on disconnect', async t => {
+  const key = randomBytes(32);
+  const path = process.platform === 'win32' ? pipeName(key) : join(tmpdir(), randomUUID());
+  const bridge = await serve(path, key);
+  const sockets = [];
+  bridge.server.on('connection', socket => sockets.push(socket));
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    bridge.server.close();
+  });
+  async function waitFor(count) {
+    for (let i = 0; i < 100 && bridge.size !== count; i++) await sleep(10);
+    assert.equal(bridge.size, count);
+  }
+  const first = fixture(), second = fixture();
+  second.session.sessionId = 'other';
+  const connect = session => attach(path, key, session).catch(error => {
+    assert.match(error.message, /disconnected|ECONNRESET/);
+  });
+  const a = connect(first.session);
+  await waitFor(1);
+  const list = async () => (await bridge.execute({ op: 'list' })).sessions.map(s => s.host);
+  assert.deepEqual(await list(), [true, false]);
+  const send = { op: 'send', target: 'host', prompt: 'hello' };
+  await assert.rejects(bridge.execute(send), /No eligible/);
+  const b = connect(second.session);
+  await waitFor(2);
+  assert.deepEqual(await list(), [false, false]);
+  await bridge.execute(send);
+  assert.equal(second.calls.at(-1)[0], 'send_session_message');
+  sockets[0].destroy();
+  await waitFor(1);
+  assert.deepEqual(await list(), [false, true]);
+  sockets[1].destroy();
+  await Promise.all([a, b]);
+});
 
 test('list projects and sessions without uploading local paths', async () => {
   const f = fixture();

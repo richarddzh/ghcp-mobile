@@ -6,3 +6,5 @@ android/build/
 *.sas
 pairing.json
 config.json
+node_modules/
+pairing.png

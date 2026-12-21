@@ -43,14 +43,14 @@ footer{padding:0 0 36px}
 <header><div>
 <small>GHCP-MOBILE &nbsp; / &nbsp; ANDROID + WINDOWS &nbsp; / &nbsp; V0.1</small>
 <h1>Copilot Mobile Relay</h1>
-<p>中文设计与实现报告 · 2026 年 12 月 17 日</p>
+<p>中文设计与实现报告 · v0.1.2 · 2026 年 12 月 21 日</p>
 <p>手机通过 Azure Blob Storage 向自己的电脑发送指令。电脑保留 GitHub Copilot App 的登录状态、Session 和工作目录，无需开放入站端口。</p>
 </div></header>
 <main>
 <section>
 <h2><span class="num">01</span>当前进展</h2>
 <div class="grid">
-<div><strong>6 个 Session</strong><span>本机桌面 App 实际返回，其中 1 个为服务宿主</span></div>
+<div><strong>7 个 Session</strong><span>本机用户级 extension 通过同一个服务返回的列表</span></div>
 <div><strong>5 个 Project</strong><span>通过桌面 App 获取，可供新建 Session 时选择</span></div>
 <div><strong>Android 8.0+</strong><span>原生 Java 客户端，已生成并校验 debug APK</span></div>
 </div>
@@ -63,17 +63,17 @@ footer{padding:0 0 36px}
 <div class="arrow">→</div>
 <div class="node mid"><b>Azure Blob Storage</b><span>私有 container · 加密数据</span></div>
 <div class="arrow">←</div>
-<div class="node"><b>电脑端 extension</b><span>读取指令 · 写入回执</span></div>
+<div class="node"><b>Windows 单机服务</b><span>读取指令 · 写入回执</span></div>
 </div>
 <p>箭头表示 HTTPS 连接的发起方向。两端只访问 Storage，手机使用蜂窝网络、电脑位于家庭路由器或公司 NAT 后时，双方仍可通过同一个 container 交换数据，前提是网络策略允许访问该 endpoint。</p>
-<p>电脑端通过 <code>joinSession()</code> 加入专用 Session，再调用 App 自带的 tools。这样能够使用桌面已有的 Session 和 Project，避免另建一套 CLI 会话。专用 Session 的 runtime 必须保持运行，电脑休眠或退出 App 后暂停服务。</p>
+<p>电脑执行一次 <code>setup</code> 安装用户级 extension。日常只运行 <code>node .\desktop\install.mjs start</code>。本地 runtime 自动通过 Windows named pipe 接入，服务统一轮询 Azure，无需逐个配置 Session。电脑休眠、退出 App 或所有本地 runtime 停止时，轮询暂停。</p>
 </section>
 <section>
 <h2><span class="num">03</span>手机上可以做什么</h2>
 <table>
 <thead><tr><th>操作</th><th>桌面实现与用户可见结果</th></tr></thead>
 <tbody>
-<tr><td>浏览 Session</td><td>点击刷新，调用 <code>list_sessions_and_chats</code> 和 <code>list_repositories</code>。手机显示宿主可见的列表、名称、分组和短 ID。宿主不能向自己发送消息，标为只读。</td></tr>
+<tr><td>浏览 Session</td><td>点击刷新，调用 <code>list_sessions_and_chats</code> 和 <code>list_repositories</code>。手机显示当前入口可见的列表、名称、分组和短 ID。App 禁止向自身发消息。仅一个 runtime 时它自身只读，有其他入口时可转发。</td></tr>
 <tr><td>发送指令</td><td>选择已有 Session 并输入 prompt。电脑再次核对完整 ID，调用 <code>send_session_message</code>。目标沿用原来的模式和权限。</td></tr>
 <tr><td>新建 Session</td><td>选择一个已配置的 Project，输入首条 prompt。电脑调用 <code>create_session</code>，以 <code>interactive</code> 模式启动。刷新后可在列表中找到新 Session。</td></tr>
 </tbody></table>
@@ -92,7 +92,7 @@ footer{padding:0 0 36px}
 <section>
 <h2><span class="num">05</span>安全和运维</h2>
 <table><tbody>
-<tr><td>设备配对</td><td>每对设备独占一个私有 container。安装器生成随机 256-bit key，手机通过文件导入，在 Android Keystore 保护下保存。导入后需删除明文配对文件。</td></tr>
+<tr><td>设备配对</td><td>每对设备独占一个私有 container。电脑运行 <code>node .\desktop\install.mjs qr</code>，手机扫码并成功获取列表后，在 Android Keystore 保护下保存配置。二维码含手机 SAS 和 256-bit 配对 key，不能公开。</td></tr>
 <tr><td>访问控制</td><td>手机 SAS 仅可读取和创建，电脑 SAS 可读、创建、写、删除。手机无需 GitHub 凭据或 Storage account key。持有完整配对信息的人能够发出指令，设备遗失时应停用服务、撤销授权并轮换 key。</td></tr>
 <tr><td>数据保护</td><td>HTTPS 传输，AES-256-GCM 加密，认证数据绑定 Blob 路径。Storage 仍可见大小、访问时间和随机 ID。电脑配置依赖本机用户目录权限。</td></tr>
 <tr><td>成本与清理</td><td>持续空闲轮询每天约 28,800 次读取，另有请求和回执读写。建议设置 lifecycle rule 清理超过一天的回执。SAS 到期后需要重新配对。</td></tr>
@@ -101,17 +101,17 @@ footer{padding:0 0 36px}
 </section>
 <section>
 <h2><span class="num">06</span>验证记录与验收步骤</h2>
-<p>已通过 6 个自动化用例，覆盖字段过滤、并发去重、创建参数、过期与篡改、Storage HTTP 响应和 Java / Node 双向加解密。安装器已在隔离目录使用模拟 SAS 验证。APK 已通过签名校验，目标平台为 Android API 35。</p>
+<p>已通过 7 个自动化用例，覆盖多入口路由、断线、字段过滤、并发去重、创建参数、过期与篡改、Storage HTTP 响应和 Java / Node 双向加解密。已用 ZXing 解码从终端字符还原的二维码，验证配置解析。APK 已通过签名校验，目标平台为 Android API 35。</p>
 <h3>实际部署后需要确认</h3>
 <ol>
-<li>用 USB 导入配对文件。手机切换至蜂窝网络，刷新并对照桌面 Session 列表。</li>
+<li>手机切换至蜂窝网络，扫码后对照桌面 Session 列表。重开客户端，确认无需重新扫码。</li>
 <li>向测试 Session 发送「只回复 OK，不修改文件」，确认只有指定目标收到一次消息。</li>
 <li>在测试 Project 新建 Session，核对桌面首条 prompt，刷新手机列表确认新增项。</li>
 <li>暂停服务超过 5 分钟后恢复，确认过期请求被丢弃；验证 SAS 到期后的提示和重新配对流程。</li>
 </ol>
 </section>
 </main>
-<footer>实现版本 <a href="https://github.com/richarddzh/ghcp-mobile/commit/d70c9de75875a6ce442aa3a9936bab764912f93c">d70c9de</a>
+<footer>实现版本 <a href="https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.2">v0.1.2</a>
  · <a href="https://github.com/richarddzh/ghcp-mobile/blob/main/docs/design.md">技术设计与代码索引</a>
  · <a href="https://github.com/richarddzh/ghcp-mobile#readme">部署说明</a>
  · <a href="https://github.com/github/app">GitHub Copilot App</a></footer>

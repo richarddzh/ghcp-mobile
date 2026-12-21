@@ -151,7 +151,7 @@ export async function dispatch(session, cmd) {
       }
     }
     return { receipt: await call(session, 'create_session', {
-      project_id: target, kickoff, coordinate_with_creator: false
+      project_id: target, kickoff, detached: true, coordinate_with_creator: false
     }) };
   }
   throw Error('Unsupported operation or target');

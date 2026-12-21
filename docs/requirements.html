@@ -47,7 +47,7 @@ li{margin:.6rem 0}ol{padding-left:1.5rem}
 <dt>F08 · 继续已有任务</dt>
 <dd>即使电脑只打开一个正在工作的 Autopilot Session，手机也能向它追加指令，不要求另开对话转发。空闲时继续下一轮。默认保留上下文、mode 和权限。无法发送时说明原因。区分已提交、已收到回执、执行结果未确认和模型回复，避免重复发送。</dd>
 <dt>F09 · 新建 Session</dt>
-<dd>在选定 Project 下输入首条 prompt 并新建 Session。用户能确认目标 Project，随后从目录找到新对话。新建不得把消息送到之前打开的 Session。</dd>
+<dd>在选定 Project 下输入首条 prompt 并新建顶层 Session，即使该 Project 还没有任何 Session。新对话直接显示在目标 Project 下，不挂在转发请求的活跃 Session 下，也不向它发送首条消息。</dd>
 <dt>F10 · 选择运行参数</dt>
 <dd>新建和已有 Session 均提供 model、reasoning 级别和 mode 选择。支持 autopilot、plan、interactive。按实际可用模型、推理能力和策略展示选项。不能修改或未生效时明确提示；普通发送不隐式切换设置。</dd>
 </dl>

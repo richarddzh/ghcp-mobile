@@ -68,7 +68,7 @@ function fixture() {
     return randomUUID();
   }, rpc: { tools: { execute: async ({ name, arguments: args }) => {
     calls.push([name, args]);
-    const rows = name === 'list_repositories' ? [{ id: 'p', name: 'Example' }] :
+    const rows = name === 'list_repositories' ? [{ id: 'p', name: 'Example' }, { id: 'empty', name: 'Empty' }] :
       [{ id: 'host', path: 'private' }, { id: 'other', project_name: 'Example', project_id: 'p', creator_session_id: 'host' }];
     return { resultType: 'success', textResultForLlm: name.startsWith('list_') ?
       `Found ${rows.length} item(s):\n${JSON.stringify(rows)}` : 'accepted' };
@@ -246,12 +246,12 @@ test('concurrent consumers and replay only submit once, including multiline prom
   assert.ok(!f.files.has('inbox'));
 });
 
-test('create only in a configured project with interactive kickoff', async () => {
+test('create a top-level session in the selected empty project with interactive kickoff', async () => {
   const f = fixture();
-  const cmd = { op: 'create', target: 'p', prompt: 'review', mode: 'autopilot' };
+  const cmd = { op: 'create', target: 'empty', prompt: 'review', mode: 'autopilot' };
   await dispatch(f.session, cmd);
   assert.deepEqual(f.calls.at(-1), ['create_session', {
-    project_id: 'p', kickoff: { prompt: 'review', mode: 'interactive' }, coordinate_with_creator: false
+    project_id: 'empty', kickoff: { prompt: 'review', mode: 'interactive' }, detached: true, coordinate_with_creator: false
   }]);
   await assert.rejects(dispatch(f.session, { ...cmd, target: 'unknown' }));
   await assert.rejects(dispatch(f.session, { ...cmd, op: 'send', target: 'host', prompt: ' ' }));

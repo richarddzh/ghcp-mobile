@@ -15,7 +15,7 @@ Android 和电脑可以通过 Azure Blob Storage 双向传递指令和回执。�
 | 浏览 Session | 按 Project 分组，同组内依据 `creator_session_id` 展示父子关系 | 列表不读取正文；缺少父节点时放在组的第一层 |
 | 查看对话 | 打开时获取最近一页，滚到顶部按最早消息 ID 加载上一页，手动刷新最新回答 | 仅读取本机可见 Session 的文本，暂不支持云端和远程历史 |
 | 发送指令 | 核对完整 ID，优先使用目标 Session 的 `session.send()` | 单个本地 runtime 即可继续 Autopilot；收到回执后，任务可能还在处理或等待审批 |
-| 新建 Session | 选择已配置的 Project，调用 `create_session` 并附带首条 prompt | 默认 `interactive`，也可选择 `plan` 或 `autopilot`；不从手机指定本地路径、分支或审批策略 |
+| 新建 Session | 调用 `create_session`，以 `project_id` 指定所选 Project，`detached: true` 确保新 Session 位于顶层，`coordinate_with_creator: false` 关闭与转发方的协调 | 默认 `interactive`，也可选择 `plan` 或 `autopilot`；不从手机指定本地路径、分支或审批策略 |
 | 设置参数 | `catalog` 获取新建选项，`options` 和 `configure` 读写已有 Session | 后者只路由到目标 runtime，按模型策略校验 model 和 reasoning 级别 |
 
 ## 2. 架构选择

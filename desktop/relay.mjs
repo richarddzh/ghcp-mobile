@@ -37,6 +37,7 @@ export function storage(url, credential, request = fetch) {
     if (method === 'PUT') headers['x-ms-blob-type'] = 'BlockBlob';
     if (method === 'GET') headers.Range = 'bytes=0-65536';
     const res = await request(target, { method, headers, body, redirect: 'error', signal: AbortSignal.timeout(15000) });
+    if (method === 'HEAD' && res.status === 404) return null;
     if (method === 'GET' && res.status === 404 && res.headers.get('x-ms-error-code') === 'BlobNotFound') return null;
     if (res.status === 412 || (res.status === 409 && res.headers.get('x-ms-error-code') === 'BlobAlreadyExists')) {
       await res.body?.cancel();
@@ -68,10 +69,15 @@ export async function dispatch(session, { op, target, prompt }) {
     const sessions = await list(session, 'list_sessions_and_chats');
     const projects = await list(session, 'list_repositories');
     return {
-      sessions: sessions.map(({ id, name, project_name, type }) =>
-        ({ id, name: name || id, group: project_name || type, host: id === session.sessionId })),
+      sessions: sessions.map(({ id, name, project_name, project_id, creator_session_id, type }) =>
+        ({ id, name: name || id, group: project_name || type, project: project_id,
+          parent: creator_session_id, host: id === session.sessionId })),
       projects: projects.map(({ id, name }) => ({ id, name: name || id }))
     };
+  }
+  if (op === 'history') {
+    return { visible: typeof target === 'string' &&
+      (await list(session, 'list_sessions_and_chats')).some(row => row.id === target) };
   }
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000 || typeof target !== 'string')
     throw Error('Invalid prompt or target');

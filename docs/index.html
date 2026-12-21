@@ -37,7 +37,7 @@ footer{padding-bottom:30px;color:#546277;font-size:14px}
 <small>COPILOT MOBILE RELAY &nbsp; / &nbsp; WINDOWS + ANDROID</small>
 <h1>安装与配置指南</h1>
 <p>在 Windows 上运行 GitHub Copilot App，用 Android 浏览 Session、发送指令或新建 Session。两端通过同一个 Azure Blob container 收发加密消息，电脑无需公网 IP 或开放端口。</p>
-<a href="https://github.com/richarddzh/ghcp-mobile/releases/latest/download/relay.apk">下载 Android APK</a>
+<a href="https://github.com/richarddzh/ghcp-mobile/releases/latest/download/ghcp-mobile-relay.apk">下载 Android APK</a>
 <a href="https://github.com/richarddzh/ghcp-mobile/releases/latest">版本与校验文件</a>
 <a href="https://github.com/richarddzh/ghcp-mobile">源代码</a>
 </div></header>
@@ -104,35 +104,40 @@ Set-Location .\ghcp-mobile</code></pre>
 <section id="phone">
 <h2>05　安装 APK 与配对</h2>
 <ol>
-<li>打开 <a href="https://github.com/richarddzh/ghcp-mobile/releases/latest">GitHub 最新 Release</a>，从同一版本的 Assets 下载 <code>relay.apk</code> 和 <code>relay.apk.sha256</code>。可在 Windows 下载目录中运行下面的校验命令。</li>
+<li>打开 <a href="https://github.com/richarddzh/ghcp-mobile/releases/latest">GitHub 最新 Release</a>，从同一版本的 Assets 下载 <code>ghcp-mobile-relay.apk</code> 和 <code>ghcp-mobile-relay.apk.sha256</code>。可在 Windows 下载目录中运行下面的校验命令。</li>
 <li>在手机打开 APK，按 Android 提示允许安装，安装后可关闭该权限。以前安装过 debug 包时，需先卸载。</li>
 <li>首次使用第 04 步显示的二维码。若需再次显示，另开 Windows Terminal，在仓库根目录运行：<pre><code>node .\desktop\install.mjs qr</code></pre>若首次窗口过窄导致服务没启动，放大窗口后用 <code>node .\desktop\install.mjs start --pair</code>。</li>
 <li>看到 Connected runtimes 后，打开 Copilot Relay，点击「配对电脑」，允许相机权限并扫码。核对电脑名、container、Tenant 和 Client ID，点击「登录 Azure」。在系统浏览器选择有权限的账号，确认应用名称和访问权限，完成登录后返回客户端。</li>
 <li>首次 Azure 登录成功后，手机用 Android Keystore 加密保存配置和 refresh token，显示「已配对 · 电脑名」，随后获取 Session 列表。重新打开无需扫码。更换电脑时，新电脑成功返回列表后才替换原配置。请保留运行服务的终端，避免共享屏幕。</li>
 </ol>
 <aside>二维码不含 Azure token，但含远程控制密钥。只扫描自己的电脑，勿截图、录屏或发送给他人。重新显示二维码不会撤销旧码。</aside>
-<pre><code>$apk = Join-Path $HOME 'Downloads\relay.apk'
+<pre><code>$apk = Join-Path $HOME 'Downloads\ghcp-mobile-relay.apk'
 $expected = ((Get-Content "$apk.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash $apk -Algorithm SHA256).Hash -ne $expected) {
     throw 'APK checksum mismatch'
 }
 'APK SHA-256 OK'</code></pre>
-<p>使用 Android SDK 的 <code>apksigner verify --print-certs relay.apk</code> 可额外核对 Release 签名证书 SHA-256：</p>
+<p>使用 Android SDK 的 <code>apksigner verify --print-certs ghcp-mobile-relay.apk</code> 可额外核对 Release 签名证书 SHA-256：</p>
 <code>587CDA8E0574EBD0F6F3FA918336B4054AEED0531F62A0608E496EEBABE837F3</code>
 </section>
 <section id="check">
 <h2>06　验证连接</h2>
 <ol>
-<li>手机切换到蜂窝网络，点击「刷新」。对照桌面可见的 Session。App 禁止向自身发消息；如果只有一个本地 runtime，该 Session 只读。打开另一个普通本地 Session 后刷新即可。</li>
+<li>手机切换到蜂窝网络，点击「刷新」。展开 Project，按桌面返回的父子关系浏览 Session。点击对话名称查看最近的消息，向上滚到顶部或点击「加载更早的消息」。</li>
 <li>选择另一个测试 Session，发送「只回复 OK，不修改文件」。手机应收到桌面回执。到桌面检查目标 Session 是否只收到一次指令。</li>
 <li>点击「新建 Session」，选择测试 Project，输入首条指令。收到回执后刷新列表，确认新 Session 和首条 prompt 正确。</li>
 </ol>
-<p>手机展示操作回执，模型的后续回答和审批仍在桌面查看。已有 Session 保留原有权限，新建 Session 使用 interactive 模式。只向你信任的 Project 发送任务。</p>
+<p>收到回执后，点击对话页的「刷新」查看最新回答。列表不传正文，打开对话才加载最近最多 12 条消息，手机渲染 Markdown。云端、远程或电脑上缺少本地记录的对话可能列出但无法查看历史。审批仍在桌面进行。已有 Session 保留原有权限，新建 Session 使用 interactive 模式。</p>
+<p><b>为什么手机上有的对话只读？</b>Session 就是桌面左侧的一条对话。runtime 是负责运行这条对话、调用工具的程序。即使对话还在列表里，程序也可能已经停止。手机给「修复登录」发送「跑一下测试」时，电脑服务借另一条正在运行的对话调用转发工具，只把这句指令送给「修复登录」。桌面工具不允许发给调用者自己。如果只有「修复登录」在运行，请再打开一条普通本地对话，等服务显示两个已连接的 runtime 后返回手机列表刷新。桌面直接输入始终可用。</p>
 </section>
 <section id="manage">
 <h2>07　续期、更新和停用</h2>
 <p><b>登录过期：</b>两端自动更新 access token。若要求交互登录，电脑运行 <code>az login</code>，手机点击「配对电脑 → 重新登录 Azure」。正常续期不需要重新扫码。</p>
-<p><b>版本更新：</b>手机从 Releases 下载新版签名 APK 覆盖安装。电脑停止服务后执行 <code>git pull --ff-only</code>。需要重装 extension 或轮换密钥时执行 <code>.\setup.ps1 -Rotate</code>，复用原 Client ID。该操作会新建 container 和配对 key，需要重新扫码。确认不再使用后清理旧 container。持续轮询每天约 28,800 次空闲读取。可设置 lifecycle rule 清理实际 container 的 <code>replies/</code> 下超过 1 天的 Blob。</p>
+<p><b>版本更新：</b>手机从 Releases 下载新版签名 APK 覆盖安装。已使用 Azure 登录的电脑按 Ctrl+C 停止服务，在仓库根目录执行：</p>
+<pre><code>git pull --ff-only
+node .\desktop\install.mjs update</code></pre>
+<p>完全退出并重启 Copilot App，再执行 <code>node .\desktop\install.mjs start</code>。无需重新扫码。仅需轮换密钥时使用 <code>.\setup.ps1 -Rotate</code>，这会新建 container 和配对 key，需要重新扫码并清理旧 container。</p>
+<p>持续轮询每天约 28,800 次空闲读取。可设置 lifecycle rule 清理 <code>replies/</code> 下超过 1 天的回执。<code>messages/</code> 保存看过的加密消息，内容不变时复用；按需要设置保留期限，过期后再次查看可能需要重新上传。</p>
 <p><b>停用或遗失设备：</b>立即停止服务，联系管理员撤销相关账号登录和数据访问权限，重新启用前轮换配对 key。手机「移除本机配对和登录」清除本地凭据，不退出系统浏览器。彻底卸载时退出 App，删除第 04 步的两个 mobile-relay 目录，并核对后清理专用 container 和不再使用的应用注册。</p>
 </section>
 <section id="help">

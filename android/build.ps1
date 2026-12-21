@@ -22,7 +22,15 @@ try {
     if ((Get-FileHash $zxing).Hash -ne '8D8064C1636FDAEF7189DD9055C7D59950A8940A12F2293956446EC3C109FD82') {
         throw 'ZXing checksum mismatch'
     }
-    Run javac -encoding UTF-8 --release 8 -cp "$Platform;$zxing" -d $classes src\MainActivity.java src\Relay.java src\Envelope.java src\ScanActivity.java src\AzureLogin.java
+    # Newer CommonMark versions use collection factories unavailable on API 26.
+    $markdown = 'build\commonmark-0.21.0.jar'
+    if (!(Test-Path $markdown)) {
+        Invoke-WebRequest 'https://repo.maven.apache.org/maven2/org/commonmark/commonmark/0.21.0/commonmark-0.21.0.jar' -OutFile $markdown
+    }
+    if ((Get-FileHash $markdown).Hash -ne '81084A7035046FE306F0DBF16EF57A68D08EE5C97004EA867E62B5DB46E98AFB') {
+        throw 'CommonMark checksum mismatch'
+    }
+    Run javac -encoding UTF-8 --release 8 -cp "$Platform;$zxing;$markdown" -d $classes src\MainActivity.java src\Relay.java src\Envelope.java src\ScanActivity.java src\AzureLogin.java src\Markdown.java src\SessionTree.java
     $json = 'build\json-20240303.jar'
     if (!(Test-Path $json)) {
         Invoke-WebRequest 'https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar' -OutFile $json
@@ -33,7 +41,7 @@ try {
     Run javac -encoding UTF-8 --release 8 -cp "$classes;$json" -d build\tests ..\tests\AzureLoginCheck.java
     Run java -ea -cp "build\tests;$classes;$json" dev.mobile.relay.AzureLoginCheck
     Run jar cf build\app.jar -C $classes .
-    Run "$Tools\d8.bat" --min-api 26 --lib $Platform --output build build\app.jar $zxing
+    Run "$Tools\d8.bat" --min-api 26 --lib $Platform --output build build\app.jar $zxing $markdown
     $manifest = 'AndroidManifest.xml'
     if ($ReleaseKey) {
         if ($BuildNumber -lt 1 -or !$env:ANDROID_STORE_PASSWORD) { throw 'Missing release number or signing password' }
@@ -46,22 +54,24 @@ try {
     }
     Run "$Tools\aapt.exe" package -f -M $manifest -I $Platform -F build\raw.apk
     Set-Location build
-    Run "$Tools\aapt.exe" add raw.apk classes.dex
+    $entities = 'org/commonmark/internal/util/entities.properties'
+    Run jar xf (Split-Path $markdown -Leaf) $entities META-INF/LICENSE.txt
+    Run "$Tools\aapt.exe" add raw.apk classes.dex $entities META-INF/LICENSE.txt
     Run "$Tools\zipalign.exe" -f 4 raw.apk aligned.apk
     if ($ReleaseKey) {
-        Run "$Tools\apksigner.bat" sign --ks $ReleaseKey --ks-type PKCS12 --ks-pass env:ANDROID_STORE_PASSWORD --out relay.apk aligned.apk
+        Run "$Tools\apksigner.bat" sign --ks $ReleaseKey --ks-type PKCS12 --ks-pass env:ANDROID_STORE_PASSWORD --out ghcp-mobile-relay.apk aligned.apk
     } else {
         if (!(Test-Path debug.keystore)) {
             Run keytool -genkeypair -keystore debug.keystore -alias debug -keyalg RSA -validity 3650 -storepass android -keypass android -dname 'CN=Android Debug'
         }
-        Run "$Tools\apksigner.bat" sign --ks debug.keystore --ks-pass pass:android --out relay.apk aligned.apk
+        Run "$Tools\apksigner.bat" sign --ks debug.keystore --ks-pass pass:android --out ghcp-mobile-relay.apk aligned.apk
     }
-    Run "$Tools\apksigner.bat" verify --print-certs relay.apk
+    Run "$Tools\apksigner.bat" verify --print-certs ghcp-mobile-relay.apk
     if ($ReleaseKey) {
-        $package = & "$Tools\aapt.exe" dump badging relay.apk
+        $package = & "$Tools\aapt.exe" dump badging ghcp-mobile-relay.apk
         if ($LASTEXITCODE -or !$package[0].Contains("versionCode='$($BuildNumber + 1)' versionName='0.1.$BuildNumber'")) {
             throw 'Unexpected APK version'
         }
     }
-    Write-Output (Resolve-Path relay.apk).Path
+    Write-Output (Resolve-Path ghcp-mobile-relay.apk).Path
 } finally { Pop-Location }

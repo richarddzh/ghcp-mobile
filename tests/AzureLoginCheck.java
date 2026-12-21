@@ -8,6 +8,7 @@ import java.security.cert.Certificate;
 import java.util.*;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 public final class AzureLoginCheck {
     private static int exchanges;
@@ -57,6 +58,19 @@ public final class AzureLoginCheck {
     }
 
     public static void main(String[] args) throws Exception {
+        JSONArray sessions = new JSONArray("[{\"id\":\"child\",\"project\":\"p\",\"parent\":\"root\"},"
+                + "{\"id\":\"root\",\"project\":\"p\"},{\"id\":\"other\",\"project\":\"other\",\"parent\":\"root\"}]");
+        Map<String,SessionTree.Group> tree = SessionTree.build(sessions);
+        assert tree.get("p").roots.size() == 1 && tree.get("p").roots.get(0).children.size() == 1;
+        assert tree.get("other").roots.size() == 1;
+        List<JSONObject> loaded = Arrays.asList(new JSONObject().put("id","old"),
+                new JSONObject().put("id","new").put("ref","r"));
+        JSONArray latest = new JSONArray().put(loaded.get(1));
+        assert SessionTree.overlap(loaded, latest, true) == 1;
+        assert SessionTree.unchanged(loaded, latest, 1);
+        latest.put(new JSONObject().put("id","appended"));
+        assert !SessionTree.unchanged(loaded, latest, 1);
+        assert SessionTree.overlap(loaded, latest, false) == 0;
         URL.setURLStreamHandlerFactory(protocol -> new URLStreamHandler() {
             protected URLConnection openConnection(URL url) { return new TokenEndpoint(url); }
         });

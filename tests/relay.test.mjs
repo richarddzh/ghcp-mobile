@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dispatch, open, poll, seal, storage } from '../desktop/relay.mjs';
 import { attach, pipeName, serve } from '../desktop/bridge.mjs';
+import { historyPage, publishPage } from '../desktop/history.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 function fixture() {
@@ -16,13 +17,13 @@ function fixture() {
   const session = { sessionId: 'host', rpc: { tools: { execute: async ({ name, arguments: args }) => {
     calls.push([name, args]);
     const rows = name === 'list_repositories' ? [{ id: 'p', name: 'Example' }] :
-      [{ id: 'host', path: 'private' }, { id: 'other', project_name: 'Example' }];
+      [{ id: 'host', path: 'private' }, { id: 'other', project_name: 'Example', project_id: 'p', creator_session_id: 'host' }];
     return { resultType: 'success', textResultForLlm: name.startsWith('list_') ?
       `Found ${rows.length} item(s):\n${JSON.stringify(rows)}` : 'accepted' };
   } } } };
   const blob = async (method, path, data, headers = {}) => {
     const current = files.get(path);
-    if (method === 'GET') return current;
+    if (method === 'GET' || method === 'HEAD') return current;
     if (headers['If-None-Match'] && current) return null;
     if (headers['If-Match'] && current?.etag !== headers['If-Match']) return null;
     if (method === 'DELETE') return files.delete(path);
@@ -33,7 +34,7 @@ function fixture() {
   const run = () => poll(blob, key, cmd => dispatch(session, cmd));
   const put = cmd => blob('PUT', 'inbox', seal(key, 'inbox', cmd));
   const read = id => open(key, `replies/${id}`, files.get(`replies/${id}`).data);
-  return { calls, run, put, read, files, session };
+  return { calls, run, put, read, files, session, blob, key };
 }
 
 test('one bridge routes around the target and updates read-only status on disconnect', async t => {
@@ -81,8 +82,56 @@ test('list projects and sessions without uploading local paths', async () => {
   const result = f.read(id);
   assert.equal(result.sessions[0].host, true);
   assert.equal(result.sessions[1].group, 'Example');
+  assert.equal(result.sessions[1].project, 'p');
+  assert.equal(result.sessions[1].parent, 'host');
   assert.equal(result.projects[0].id, 'p');
   assert.ok(!JSON.stringify(result).includes('private'));
+  assert.equal((await dispatch(f.session, { op: 'history', target: 'host' })).visible, true);
+  assert.equal((await dispatch(f.session, { op: 'history', target: 'unknown' })).visible, false);
+});
+
+test('history pages are lazy, stable across appends and exclude non-chat fields', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'relay-history-'));
+  t.after(() => rmSync(root, { recursive: true }));
+  const target = randomUUID();
+  mkdirSync(join(root, target));
+  const file = join(root, target, 'events.jsonl');
+  const event = (type, data) => ({ id: randomUUID(), type, data });
+  const rows = Array.from({ length: 13 }, (_, i) => event('user.message', {
+    content: i === 12 ? '对话'.repeat(15000) : String(i), transformedContent: 'private'
+  }));
+  rows.push(event('tool.execution_complete', { content: 'private' }),
+    event('user.message', { delivery: 'memory', content: 'private' }),
+    event('assistant.message', { reasoningText: 'private', toolRequests: [
+      { name: 'task_complete', arguments: { summary: '**done**' } }
+    ] }));
+  const write = () => writeFileSync(file, rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n{"type":');
+  write();
+  const page = await historyPage(target, null, root);
+  assert.equal(page.more, true);
+  assert.equal(page.messages.length, 12);
+  assert.equal(page.messages.at(-2).text, rows[12].data.content);
+  assert.equal(page.messages.at(-1).text, '**done**');
+  assert.ok(!JSON.stringify(page).includes('private'));
+  rows.push(event('assistant.message', { content: 'next' }));
+  write();
+  const older = await historyPage(target, page.messages[0].id, root);
+  assert.deepEqual(older.messages.map(m => m.text), ['0', '1']);
+  assert.equal(older.more, false);
+  assert.equal((await historyPage(target, randomUUID(), root)).unavailable, 'cursor');
+  await assert.rejects(historyPage('..', null, root));
+  const f = fixture();
+  const first = await publishPage(f.blob, f.key, seal, target, page);
+  assert.equal(f.files.size, 12);
+  const path = `messages/${first.refs.at(-1)}`;
+  assert.equal(open(f.key, path, f.files.get(path).data).text, '**done**');
+  const calls = [];
+  const track = (...args) => { calls.push(args[0]); return f.blob(...args); };
+  await publishPage(track, f.key, seal, target, page, first.refs);
+  assert.deepEqual(calls, []);
+  const next = await publishPage(track, f.key, seal, target, await historyPage(target, null, root));
+  assert.deepEqual(next.refs.slice(0, -1), first.refs.slice(1));
+  assert.equal(calls.filter(method => method === 'PUT').length, 1);
 });
 
 test('concurrent consumers and replay only submit once, including multiline prompts', async () => {

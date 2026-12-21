@@ -43,7 +43,7 @@ footer{padding:0 0 36px}
 <header><div>
 <small>GHCP-MOBILE &nbsp; / &nbsp; ANDROID + WINDOWS &nbsp; / &nbsp; V0.1</small>
 <h1>Copilot Mobile Relay</h1>
-<p>中文设计与实现报告 · v0.1.4 · 2026 年 12 月 21 日</p>
+<p>中文设计与实现报告 · Android 与 Windows 桌面服务</p>
 <p>手机通过 Azure Blob Storage 向自己的电脑发送指令。电脑保留 GitHub Copilot App 的登录状态、Session 和工作目录，无需开放入站端口。</p>
 </div></header>
 <main>
@@ -74,18 +74,20 @@ footer{padding:0 0 36px}
 <table>
 <thead><tr><th>操作</th><th>桌面实现与用户可见结果</th></tr></thead>
 <tbody>
-<tr><td>浏览 Session</td><td>点击刷新，调用 <code>list_sessions_and_chats</code> 和 <code>list_repositories</code>。手机显示当前入口可见的列表、名称、分组和短 ID。App 禁止向自身发消息。仅一个 runtime 时它自身只读，有其他入口时可转发。</td></tr>
+<tr><td>浏览 Session</td><td>点击刷新，调用 <code>list_sessions_and_chats</code> 和 <code>list_repositories</code>。手机按 Project 分组，按桌面提供的父子关系展开对话。列表不传正文。</td></tr>
+<tr><td>查看对话</td><td>打开时读取本机最近最多 12 条消息，滚到顶部加载上一页。手机用 CommonMark 显示标题、列表、引用和代码。云端、远程或缺少本机记录的 Session 暂不支持历史阅读。</td></tr>
 <tr><td>发送指令</td><td>选择已有 Session 并输入 prompt。电脑再次核对完整 ID，调用 <code>send_session_message</code>。目标沿用原来的模式和权限。</td></tr>
 <tr><td>新建 Session</td><td>选择一个已配置的 Project，输入首条 prompt。电脑调用 <code>create_session</code>，以 <code>interactive</code> 模式启动。刷新后可在列表中找到新 Session。</td></tr>
 </tbody></table>
-<p><b>回执的含义：</b>手机显示桌面 tool 返回的操作结果。App 接收指令后，模型可能还在处理，或需要用户审批。首版未同步历史对话、后续回答或审批界面。</p>
+<p><b>回执的含义：</b>App 接收指令后，模型可能还在处理。刷新对话查看后续回答，审批仍在桌面处理。</p>
+<p>Session 是一条对话，runtime 是运行这条对话并调用工具的程序。手机给对话 B 发送「跑一下测试」，服务借对话 A 的 runtime 把这句指令转给 B。工具禁止发给调用者自己，只有 A 在运行时，手机暂时无法给 A 发送指令。</p>
 </section>
 <section>
 <h2><span class="num">04</span>请求如何传递</h2>
 <ol>
 <li><b>创建请求。</b>手机生成 UUID，将时间戳、操作、目标 ID 和 prompt 加密，以条件写入方式创建 <code>inbox</code>。已有请求时不覆盖。</li>
 <li><b>确认处理权。</b>电脑约每 3 秒轮询，检查认证标签和时间戳后，在 <code>replies/&lt;UUID&gt;</code> 创建 <code>pending</code>。只有首次创建成功的消费者会调用 App。</li>
-<li><b>调用 App。</b>电脑只接受列表、发送、新建三种操作。完成调用后用 ETag 条件更新回执并删除对应的 inbox。</li>
+<li><b>调用 App。</b>电脑接受列表、对话历史、发送和新建请求。历史请求先核对目标可见性，再从本机 events.jsonl 倒序分页读取。每条消息用目标 ID 和消息内容计算 HMAC，复用已有加密 Blob，手机按引用下载本地缓存缺少的消息。完成调用后用 ETag 条件更新回执并删除对应的 inbox。</li>
 <li><b>取回结果。</b>手机每 1.5 秒检查一次回执，最多检查 30 次。手机超时不等于操作取消。电脑在 5 分钟有效窗口内恢复时仍可能执行指令。</li>
 </ol>
 <p>单槽 inbox 适合个人使用。若电脑在创建 pending 后崩溃，同一 ID 不会自动重发，执行结果可能无法确认。此时应到桌面核对，避免重复创建 Session。</p>
@@ -112,7 +114,7 @@ footer{padding:0 0 36px}
 </ol>
 </section>
 </main>
-<footer>实现版本 <a href="https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.4">v0.1.4</a>
+<footer>下载 <a href="https://github.com/richarddzh/ghcp-mobile/releases/latest/download/ghcp-mobile-relay.apk">ghcp-mobile-relay.apk</a>
  · <a href="https://github.com/richarddzh/ghcp-mobile/blob/main/docs/design.md">技术设计与代码索引</a>
  · <a href="https://github.com/richarddzh/ghcp-mobile#readme">部署说明</a>
  · <a href="https://github.com/github/app">GitHub Copilot App</a></footer>

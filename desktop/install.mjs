@@ -3,7 +3,8 @@ import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { storage, poll } from './relay.mjs';
+import { storage, poll, seal } from './relay.mjs';
+import { historyPage, publishPage } from './history.mjs';
 import { pipeName, serve } from './bridge.mjs';
 import { AzureCliCredential } from '@azure/identity';
 
@@ -31,11 +32,15 @@ async function install() {
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
   }
+  await updateExtension();
+  await writeFile(configPath, JSON.stringify(config), { flag: action === 'rotate' ? 'w' : 'wx', mode: 0o600 });
+  console.log('Installed. Restart Copilot App to load the extension.');
+}
+
+async function updateExtension() {
   for (const file of ['relay.mjs', 'bridge.mjs', 'extension.mjs']) {
     await copyFile(new URL(file, import.meta.url), join(dir, file));
   }
-  await writeFile(configPath, JSON.stringify(config), { flag: action === 'rotate' ? 'w' : 'wx', mode: 0o600 });
-  console.log('Installed. Restart Copilot App to load the extension.');
 }
 
 function renderQr(QRCode, payload) {
@@ -58,10 +63,15 @@ function renderQr(QRCode, payload) {
 
 async function main() {
   if (action === 'setup' || action === 'rotate') return install();
-  if (!['start', 'qr'].includes(action)) throw Error('Usage: node desktop\\install.mjs setup|start|qr|rotate');
+  if (!['start', 'qr', 'update'].includes(action)) throw Error('Usage: node desktop\\install.mjs setup|start|qr|rotate|update');
   const { version, machine, key, url, tenantId, clientId } = JSON.parse(await readFile(configPath, 'utf8'));
   const pairing = { version, machine, key, url, tenantId, clientId };
   const blob = connect(pairing);
+  if (action === 'update') {
+    await updateExtension();
+    console.log('Extension updated. Restart Copilot App. Pairing unchanged.');
+    return;
+  }
   const bytes = Buffer.from(key, 'base64');
   if (bytes.length !== 32) throw Error('Invalid pairing key');
   if (action === 'qr' || process.argv[3] === '--pair') {
@@ -74,6 +84,18 @@ async function main() {
   const ipc = await readFile(localKey);
   if (ipc.length !== 32) throw Error('Invalid local bridge key');
   const bridge = await serve(pipeName(ipc), ipc);
+  const execute = async cmd => {
+    const result = await bridge.execute(cmd);
+    if (cmd.op !== 'history') return result;
+    if (!result.visible) return { unavailable: 'target' };
+    let page;
+    try { page = await historyPage(cmd.target, cmd.before); }
+    catch (error) {
+      console.error('Local history unavailable:', error.code || error.name);
+      return { unavailable: 'local' };
+    }
+    return publishPage(blob, bytes, seal, cmd.target, page, cmd.cached);
+  };
   console.log('Relay started:', machine, '- Ctrl+C to stop');
   let delay = 3000;
   let count = -1;
@@ -83,7 +105,7 @@ async function main() {
       console.log(count ? `Connected runtimes: ${count}` : 'Waiting for Copilot App. Open a local session.');
     }
     try {
-      if (count) await poll(blob, bytes, bridge.execute);
+      if (count) await poll(blob, bytes, execute);
       delay = 3000;
     } catch (error) {
       console.error(/^Storage |^Discarded /.test(error.message) ? error.message : `Relay failed: ${error.name}`);

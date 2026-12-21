@@ -1,10 +1,12 @@
 # Copilot Mobile Relay
 
-[中文安装与配置指南](https://richarddzh.github.io/ghcp-mobile/) · [下载最新版 APK](https://github.com/richarddzh/ghcp-mobile/releases/latest/download/relay.apk) · [中文实现报告](docs/report.html) · [设计文档](docs/design.md)
+[中文安装与配置指南](https://richarddzh.github.io/ghcp-mobile/) · [下载最新版 APK](https://github.com/richarddzh/ghcp-mobile/releases/latest/download/ghcp-mobile-relay.apk) · [中文实现报告](docs/report.html) · [设计文档](docs/design.md)
 
 用 Android 浏览 GitHub Copilot App 中的 Session 和 Chat，选择已有 Session 发送指令，或选择已配置的 Project 新建 Session 并发送首条指令。手机和电脑分别通过 HTTPS 访问同一个私有 Azure Blob container。电脑可以在 NAT 后，不需要公网 IP、端口转发或入站服务。
 
-**每台电脑安装一次，手机扫码一次。** Windows 用户级 extension 自动接入本机服务。至少一个普通本地 App Session 的 runtime 需要运行；只有一个时，它自己只读，其他可见 Session 均无需单独连接。手机显示操作回执，暂不提供对话历史、后续回答或远程审批。
+**每台电脑安装一次，手机扫码一次。** Session 是一条对话，runtime 是在电脑上运行这条对话、调用工具的程序。至少打开一条普通本地对话，Windows 用户级 extension 会自动连接服务。手机给某条对话发指令时，需要借另一条对话的 runtime 转发。只有一个 runtime 时，对应的对话在手机上暂时只读。
+
+已有 Azure 登录配对的用户：停止旧服务，在仓库根目录运行 `git pull --ff-only` 和 `node .\desktop\install.mjs update`，重启 Copilot App，再执行 `node .\desktop\install.mjs start`。覆盖安装新版 APK，无需重新扫码。
 
 ## 1. 准备桌面 App 和 Storage
 
@@ -30,18 +32,18 @@ node .\desktop\install.mjs start
 
 ## 2. 构建和配对 Android
 
-通常直接从 [Releases](https://github.com/richarddzh/ghcp-mobile/releases/latest) 下载 `relay.apk` 和 `relay.apk.sha256` 即可。发布版可覆盖升级；本地 debug 包签名不同，切换到发布版前需卸载并重新配对。
+通常直接从 [Releases](https://github.com/richarddzh/ghcp-mobile/releases/latest) 下载 `ghcp-mobile-relay.apk` 和 `ghcp-mobile-relay.apk.sha256` 即可。发布版可覆盖升级；本地 debug 包签名不同，切换到发布版前需卸载并重新配对。
 
 Android 8.0+。自行构建时，Windows 上安装 JDK 17 和 Android SDK Platform 35、Build Tools 35.0.0、Platform Tools，设置 `JAVA_HOME` 和 `ANDROID_HOME`。构建脚本下载并校验 ZXing。在 PowerShell 中运行：
 
 ```powershell
 .\android\build.ps1
-& "$env:ANDROID_HOME\platform-tools\adb.exe" install -r .\android\build\relay.apk
+& "$env:ANDROID_HOME\platform-tools\adb.exe" install -r .\android\build\ghcp-mobile-relay.apk
 ```
 
-`android\build\relay.apk` 为个人测试用 debug 签名包。只在受信任且有锁屏保护的设备上使用。
+`android\build\ghcp-mobile-relay.apk` 为个人测试用 debug 签名包。只在受信任且有锁屏保护的设备上使用。
 
-点击「刷新」从桌面获取列表。点击一行发送指令，或点击「新建 Session」选择 Project 并输入首条指令。收到回执后刷新列表查看新 Session。可先用「只回复 OK，不修改文件」检查收发，在桌面核对目标和实际回答。
+按 Project 展开父子 Session，点击名称查看最近 12 条以内的消息，滚到顶部加载更早内容。手机本地渲染 Markdown，复用已缓存的消息。点击「发送指令」后刷新对话查看回答，或点击「新建 Session」选择 Project 并输入首条指令。仅支持本机保存的对话历史，云端和远程历史暂不支持，审批仍在桌面进行。
 
 ## 3. 协议和运行边界
 

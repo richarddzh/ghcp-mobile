@@ -1,6 +1,6 @@
 # Copilot Mobile Relay 技术设计
 
-本文对应 [v0.1.4](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.4)。安装、配对和撤销步骤见[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
+本文对应 [最新版](https://github.com/richarddzh/ghcp-mobile/releases/latest)。安装、配对和撤销步骤见[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
 
 首次运行 `.\setup.ps1`，输入 Storage Account Resource ID。脚本通过 Azure CLI 查询订阅所属租户并校验 Blob endpoint，提示创建或复用单租户 Android public client，创建独立私有 container，安装 extension 并启动服务。脚本不分配 Azure 角色。旧版配置需通过 `.\setup.ps1 -Rotate` 更换。
 
@@ -12,7 +12,8 @@ Android 和电脑可以通过 Azure Blob Storage 双向传递指令和回执。�
 
 | 用户操作 | 实现 | 当前边界 |
 |---|---|---|
-| 浏览 Session | 获取 App 当前可见的 Session、Chat 和 Project，按名称、分组和短 ID 展示 | 手动刷新；不读取消息历史；范围取决于宿主 Session 的权限 |
+| 浏览 Session | 按 Project 分组，同组内依据 `creator_session_id` 展示父子关系 | 列表不读取正文；缺少父节点时放在组的第一层 |
+| 查看对话 | 打开时获取最近一页，滚到顶部按最早消息 ID 加载上一页，手动刷新最新回答 | 仅读取本机可见 Session 的文本，暂不支持云端和远程历史 |
 | 发送指令 | 选择目标，电脑重新核对完整 ID，调用 `send_session_message` | 只有一个 runtime 时它自身只读；收到回执后，任务可能还在排队或等待审批 |
 | 新建 Session | 选择已配置的 Project，调用 `create_session` 并附带首条 prompt | 使用 `interactive`；不从手机指定本地路径、分支或审批策略 |
 
@@ -38,12 +39,18 @@ flowchart LR
 
 以选择已有 Session 并发送「请总结当前改动」为例：
 
-1. 手机从列表保留目标的完整 ID，生成随机 UUID 和毫秒时间戳，将 `op=send`、`target`、`prompt`、`id`、`time` 编成 JSON。界面显示的短 ID 只用于辨认。
+1. 手机从列表保留目标的完整 ID，生成随机 UUID 和毫秒时间戳，将 `op=send`、`target`、`prompt`、`id`、`time` 编成 JSON。发送窗口显示的短 ID 只用于辨认。
 2. 手机使用配对 key 加密请求，通过 `If-None-Match: *` 创建 `inbox`。Azure 接受写入只代表请求已暂存。
 3. 电脑约每 3 秒读取一次 `inbox`，检查认证标签、UUID 和时间窗口。校验失败会按当前 ETag 删除无效请求，不调用 App。
 4. 电脑使用条件创建写入 `replies/<UUID>`，内容为 `pending`。只有成功创建记录的消费者可以调用 App。随后重新获取可见 Session 列表，确认目标仍然存在且不指向宿主。
 5. 电脑将完整 ID 和原始 prompt 传给 `send_session_message`。收到 tool 结果后，按 ETag 更新为 `ok` 或 `error`，再按原始 ETag 删除 `inbox`。
-6. 手机每 1.5 秒读取对应回执，最多 30 次。收到 `ok` 后显示桌面 tool 的返回文本。模型的后续输出、审批对话和最终任务结果仍在桌面查看。
+6. 手机每 1.5 秒读取对应回执，最多 30 次。收到 `ok` 后显示桌面 tool 的返回文本。刷新对话查看后续回答，审批仍在桌面处理。
+
+### 按需读取对话
+
+Session 是一条对话，runtime 是运行它并调用工具的程序。`history` 只需要入口能列出目标，允许查看入口自身的历史。电脑验证目标和游标为 UUID 后，从 `%USERPROFILE%\.copilot\session-state\<UUID>\events.jsonl` 末尾倒序读，提取用户文本、助手文本及 `task_complete` 摘要，按时间正序返回。每页最多 12 条，约 512 KiB；单条大消息可独占一页，密文上限 4 MiB。文件格式由桌面环境决定，无法复现全部工具卡片或附件。
+
+电脑以配对 key 对目标 ID 和消息 JSON 计算 HMAC-SHA256，作为 `messages/<hash>` 的路径。手机提示最近缓存的引用，其他引用由电脑通过 HEAD 检查，仅在缺失时条件创建加密 Blob。回执只带有序引用和分页标记。Android 在内存中缓存最多 8 MiB 消息密文，按需下载缺失项，用 CommonMark 渲染。每次刷新仍需电脑在线。可为 `messages/` 配置独立保留期。
 
 `list` 和 `create` 共用相同的传输流程。`list` 只返回界面需要的字段，过滤本地路径等原始元数据。`create` 先调用 `list_repositories` 校验 Project，再传入 `project_id` 和 `kickoff`。
 

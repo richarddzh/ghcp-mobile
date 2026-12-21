@@ -5,15 +5,19 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.UUID;
+import java.util.LinkedHashMap;
 import javax.crypto.spec.SecretKeySpec;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 final class Relay {
     final String machine;
     final String container;
     final AzureLogin login;
     private final SecretKeySpec key;
+    private final LinkedHashMap<String,byte[]> cache = new LinkedHashMap<>(32, .75f, true);
+    private int cachedBytes;
 
     Relay(JSONObject json) throws Exception {
         if (!Integer.valueOf(2).equals(json.opt("version")) || json.length() != 6)
@@ -91,6 +95,39 @@ final class Relay {
         return first;
     }
 
+    JSONObject history(String target, String before) throws Exception {
+        JSONArray cached = new JSONArray();
+        int skip = cache.size() - 12;
+        for (String hash : cache.keySet()) if (skip-- <= 0) cached.put(hash);
+        JSONObject page = execute(new JSONObject().put("op", "history").put("target", target)
+                .put("before", before).put("cached", cached));
+        switch (page.optString("unavailable")) {
+            case "cursor": throw new Notice("历史记录已变化，请返回并重新打开 Session。");
+            case "local": throw new Notice("电脑无法读取这段本地历史。云端、远程或未保存在本机的 Session 暂不支持查看。");
+            case "target": throw new Notice("当前入口看不到这个 Session，请刷新列表。");
+        }
+        JSONArray refs = page.getJSONArray("refs"), messages = new JSONArray();
+        if (refs.length() > 12) throw new Notice("消息页超出限制。");
+        for (int i = 0; i < refs.length(); i++) {
+            String hash = refs.getString(i);
+            if (!hash.matches("[a-f0-9]{64}")) throw new Notice("消息引用无效。");
+            String path = "messages/" + hash;
+            byte[] data = cache.get(hash);
+            boolean missing = data == null;
+            if (missing) data = request(path, null);
+            if (data == null) throw new Notice("消息缓存已过期，请刷新。");
+            JSONObject message = new JSONObject(new String(Envelope.decrypt(key, path, data), StandardCharsets.UTF_8));
+            messages.put(message.put("ref", hash));
+            if (missing) {
+                cache.put(hash, data);
+                cachedBytes += data.length;
+                while (cachedBytes > 8 * 1024 * 1024)
+                    cachedBytes -= cache.remove(cache.keySet().iterator().next()).length;
+            }
+        }
+        return page.put("messages", messages);
+    }
+
     JSONObject execute(JSONObject command) throws Exception {
         String id = UUID.randomUUID().toString();
         command.put("id", id).put("time", System.currentTimeMillis());
@@ -104,10 +141,11 @@ final class Relay {
             switch (result.getString("status")) {
                 case "ok": return result;
                 case "pending": continue;
-                default: throw new Notice("桌面未确认操作，请在 App 中核对后再试。");
+                default: throw new Notice("history".equals(command.getString("op")) ?
+                        "无法读取对话，请更新电脑服务和 extension 并重启 Copilot App。" : "桌面未确认操作，请在 App 中核对后再试。");
             }
         }
-        if ("list".equals(command.getString("op")))
+        if ("list".equals(command.getString("op")) || "history".equals(command.getString("op")))
             throw new Notice("电脑未及时返回列表。请确认服务显示 Connected runtimes，再点击「刷新」。");
         throw new Notice("超时。桌面仍可能在 5 分钟内接收请求，请先核对再重发。");
     }

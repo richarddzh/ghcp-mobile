@@ -251,11 +251,44 @@ test('create a top-level session in the selected empty project with interactive 
   const cmd = { op: 'create', target: 'empty', prompt: 'review', mode: 'autopilot' };
   await dispatch(f.session, cmd);
   assert.deepEqual(f.calls.at(-1), ['create_session', {
-    project_id: 'empty', kickoff: { prompt: 'review', mode: 'interactive' }, detached: true, coordinate_with_creator: false
+    project_id: 'empty', workspace_type: 'branch', kickoff: { prompt: 'review', mode: 'interactive' },
+    detached: true, coordinate_with_creator: false
   }]);
   await assert.rejects(dispatch(f.session, { ...cmd, target: 'unknown' }));
   await assert.rejects(dispatch(f.session, { ...cmd, op: 'send', target: 'host', prompt: ' ' }));
   await assert.rejects(dispatch(f.session, { ...cmd, op: 'execute' }));
+});
+
+test('catalog and create use the selected checkout and validate branch choices again before submission', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'relay-branches-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', root, ...args]);
+  git('init', '-q', '-b', 'main');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'commit.gpgsign=false',
+    'commit', '--allow-empty', '-qm', 'initial');
+  git('branch', 'feature/ui');
+  git('update-ref', 'refs/remotes/origin/other', 'HEAD');
+  git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/other');
+  const requests = [];
+  const session = { rpc: {
+    model: { list: () => ({ list: [] }), getSelectionPolicy: () => ({ models: [] }) },
+    tools: { execute: ({ name, arguments: args }) => {
+      if (name === 'list_repositories') return JSON.stringify([{ id: 'p', main_repo_path: root }]);
+      requests.push(args);
+      return 'ok';
+    } }
+  } };
+  const data = await dispatch(session, { op: 'catalog', target: 'p' });
+  assert.deepEqual(data.workspace, { kind: 'repository', current: 'main', branches: ['feature/ui', 'main', 'other'] });
+  const create = (branch, worktree) => dispatch(session, { op: 'create', target: 'p', prompt: 'go',
+    preferences: { mode: 'plan', branch, worktree } });
+  await create('feature/ui', false);
+  await create('other', true);
+  assert.deepEqual(requests.map(r => [r.workspace_type, r.base_branch]), [['branch', 'feature/ui'], ['worktree', 'other']]);
+  git('branch', '-d', 'feature/ui');
+  await assert.rejects(create('feature/ui', true));
+  await assert.rejects(create('--help', false));
+  assert.equal(requests.length, 2);
 });
 
 test('direct send requires visibility, ignores remote mode overrides and deduplicates replays', async () => {

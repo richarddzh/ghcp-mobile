@@ -1,4 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const git = promisify(execFile);
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const inbox = 'inbox';
@@ -66,6 +70,26 @@ async function list(session, name) {
 
 const modes = ['interactive', 'plan', 'autopilot'];
 
+async function workspace(project) {
+  if (project.container_kind === 'folder') return { kind: 'folder' };
+  if (project.container_kind === 'collection') return { kind: 'collection' };
+  if (!project.main_repo_path) throw Error('Local checkout unavailable');
+  const { stdout } = await git('git', ['-C', project.main_repo_path, 'for-each-ref',
+    '--format=%(HEAD)%09%(refname)%09%(symref)', 'refs/heads', 'refs/remotes/origin'],
+    { timeout: 10000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+  const branches = new Set();
+  let current = '';
+  for (const line of stdout.split(/\r?\n/)) {
+    const [head, ref, symbolic] = line.split('\t');
+    if (!ref || symbolic) continue;
+    const name = ref.replace(/^refs\/(?:heads|remotes\/origin)\//, '');
+    if (name.startsWith('-')) continue;
+    branches.add(name);
+    if (head === '*') current = name;
+  }
+  return { kind: 'repository', current, branches: [...branches] };
+}
+
 async function catalog(session) {
   const model = session.rpc.model;
   const { list } = await model.list();
@@ -122,8 +146,10 @@ export async function dispatch(session, cmd) {
     return { visible: typeof target === 'string' &&
       (await list(session, 'list_sessions_and_chats')).some(row => row.id === target) };
   }
-  if (op === 'catalog' && (await list(session, 'list_repositories')).some(row => row.id === target))
-    return { models: await catalog(session) };
+  const project = (op === 'catalog' || op === 'create') &&
+    (await list(session, 'list_repositories')).find(row => row.id === target);
+  if (op === 'catalog' && project)
+    return { models: await catalog(session), workspace: await workspace(project) };
   if (['options', 'configure'].includes(op) && target === session.sessionId &&
       (await list(session, 'list_sessions_and_chats')).some(row => row.id === target))
     return configure(session, cmd);
@@ -137,7 +163,16 @@ export async function dispatch(session, cmd) {
     }
     return { receipt: await call(session, 'send_session_message', { session_id: target, message: prompt }) };
   }
-  if (op === 'create' && (await list(session, 'list_repositories')).some(row => row.id === target)) {
+  if (op === 'create' && project) {
+    const { worktree = false, branch = '' } = cmd.preferences ?? {};
+    if (typeof worktree !== 'boolean' || typeof branch !== 'string') throw Error('Invalid workspace');
+    const placement = {};
+    if (project.container_kind !== 'folder')
+      placement.workspace_type = project.container_kind === 'collection' || worktree ? 'worktree' : 'branch';
+    if (branch) {
+      if (!(await workspace(project)).branches?.includes(branch)) throw Error('Branch unavailable');
+      placement.base_branch = branch;
+    }
     const kickoff = { prompt, mode: 'interactive' };
     if (cmd.preferences) {
       const { mode, model, effort } = cmd.preferences;
@@ -151,7 +186,7 @@ export async function dispatch(session, cmd) {
       }
     }
     return { receipt: await call(session, 'create_session', {
-      project_id: target, kickoff, detached: true, coordinate_with_creator: false
+      project_id: target, ...placement, kickoff, detached: true, coordinate_with_creator: false
     }) };
   }
   throw Error('Unsupported operation or target');

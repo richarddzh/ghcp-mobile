@@ -179,7 +179,7 @@ final class Relay {
                 request("inbox", envelope);
                 break;
             } catch (InboxBusy e) {
-                if (attempt >= 2 || !"history".equals(command.optString("op"))) throw e;
+                if (attempt >= 2 || !java.util.Arrays.asList("history", "catalog", "options").contains(command.optString("op"))) throw e;
                 Thread.sleep(1500);
             }
         }

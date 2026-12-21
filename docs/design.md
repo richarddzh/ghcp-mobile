@@ -1,6 +1,6 @@
 # Copilot Mobile Relay 技术设计
 
-本文对应 [v0.1.8](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.8)。参见[功能与 UI 需求及验收清单](https://richarddzh.github.io/ghcp-mobile/requirements.html)和[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
+本文对应 [v0.1.9](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.9)。参见[功能与 UI 需求及验收清单](https://richarddzh.github.io/ghcp-mobile/requirements.html)和[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
 
 首次运行 `.\setup.ps1`，输入 Storage Account Resource ID。脚本通过 Azure CLI 查询订阅所属租户并校验 Blob endpoint，提示创建或复用单租户 Android public client，创建独立私有 container，安装 extension 并启动服务。脚本不分配 Azure 角色。旧版配置需通过 `.\setup.ps1 -Rotate` 更换。
 
@@ -15,7 +15,7 @@ Android 和电脑可以通过 Azure Blob Storage 双向传递指令和回执。�
 | 浏览 Session | 按 Project 分组，同组内依据 `creator_session_id` 展示父子关系 | 列表不读取正文；缺少父节点时放在组的第一层 |
 | 查看对话 | 打开时获取最近一页，滚到顶部按最早消息 ID 加载上一页，手动刷新最新回答 | 仅读取本机可见 Session 的文本，暂不支持云端和远程历史 |
 | 发送指令 | 核对完整 ID，优先使用目标 Session 的 `session.send()` | 单个本地 runtime 即可继续 Autopilot；收到回执后，任务可能还在处理或等待审批 |
-| 新建 Session | 调用 `create_session`，以 `project_id` 指定所选 Project，`detached: true` 确保新 Session 位于顶层，`coordinate_with_creator: false` 关闭与转发方的协调 | 默认 `interactive`，也可选择 `plan` 或 `autopilot`；不从手机指定本地路径、分支或审批策略 |
+| 新建 Session | 调用 `create_session`，以 `project_id` 指定所选 Project，`detached: true` 确保新 Session 位于顶层，`coordinate_with_creator: false` 关闭与转发方的协调 | 默认 `interactive`，也可选择 `plan` 或 `autopilot`；手机不能指定本地路径或审批策略 |
 | 设置参数 | `catalog` 获取新建选项，`options` 和 `configure` 读写已有 Session | 后者只路由到目标 runtime，按模型策略校验 model 和 reasoning 级别 |
 
 ## 2. 架构选择
@@ -110,5 +110,5 @@ Session 是一条对话，runtime 是运行它并调用工具的程序。`histor
 
 1. 扫码后重开客户端，确认无需再次配对；只保留一个本地 Autopilot Session，检查手机能否在任务进行中追加指令并保留模式。
 2. 向测试 Session 发送一条无副作用的指令，在桌面确认消息只出现一次且目标正确。
-3. 选择测试 Project 新建 Session，确认桌面出现一个新 Session，首条 prompt 正确，手机刷新后可见。
+3. 新建时，`catalog` 通过桌面返回的 `main_repo_path` 读取本地及 origin 跟踪分支，不传目录路径。`create` 再次校验所选名称。Git 仓库默认 `workspace_type: branch`，省略 `base_branch` 保持当前 HEAD，指定时切换共享 checkout。选择 `worktree` 时以指定分支或 Project 默认分支为起点。分别检查两种方式的目录、分支、首条 prompt 和顶层归属。
 4. 暂停桌面服务超过 5 分钟再恢复，确认过期指令未执行；登录过期后分别重新登录，确认无需扫码即可恢复通信。

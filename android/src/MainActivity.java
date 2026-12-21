@@ -87,6 +87,7 @@ public final class MainActivity extends Activity {
     private LinearLayout content;
     private FrameLayout stage;
     private LinearLayout preferences;
+    private JSONObject newProject, form;
     private String parameter = "mode";
     private final android.util.LruCache<String,CharSequence> rendered = new android.util.LruCache<String,CharSequence>(512 * 1024) {
         @Override protected int sizeOf(String key, CharSequence text) { return 1 + text.length(); }
@@ -244,7 +245,7 @@ public final class MainActivity extends Activity {
         progress.setVisibility(View.VISIBLE);
         feedback.setVisibility(View.GONE);
         feedback.postDelayed(() -> {
-            if (busy && generation == ticket && !isDestroyed()) {
+            if (busy && generation == ticket && !isDestroyed() && !(reading && preferences != null)) {
                 feedback.setText(reading ? "正在读取…  点击取消等待" : "正在处理…");
                 feedback.setVisibility(View.VISIBLE);
             }
@@ -422,7 +423,10 @@ public final class MainActivity extends Activity {
             if (project != null) for (int i = 0; i < projects.length(); i++) {
                 JSONObject p = projects.optJSONObject(i);
                 if (project.equals(p.optString("id"))) {
-                    header.addView(icon(R.drawable.add, "新建 Session", () -> open(p, true)));
+                    header.addView(icon(R.drawable.add, "新建 Session", () -> {
+                        newProject = p;
+                        parameters(false);
+                    }));
                     break;
                 }
             }
@@ -507,7 +511,7 @@ public final class MainActivity extends Activity {
             line.addView(toggle);
         }
         fill(line, row(R.drawable.session, item.optString("name"), 0,
-                selected != null && id.equals(selected.optString("id")), () -> open(item, false)));
+                selected != null && id.equals(selected.optString("id")), () -> open(item, null)));
         return line;
     }
 
@@ -529,6 +533,7 @@ public final class MainActivity extends Activity {
         if (preferences != null) {
             stage.removeView(preferences);
             preferences = null;
+            newProject = form = null;
             content.setVisibility(View.VISIBLE);
             feedback.setVisibility(View.GONE);
             return;
@@ -586,25 +591,36 @@ public final class MainActivity extends Activity {
                 });
     }
 
-    private void open(JSONObject item, boolean create) {
+    private void open(JSONObject item, JSONObject initialOptions) {
         remember();
         selected = item;
-        creating = create;
-        draftKey = pc + ":" + create + ":" + item.optString("id");
-        options = null;
+        creating = initialOptions != null;
+        draftKey = pc + ":" + creating + ":" + item.optString("id");
+        options = initialOptions;
         anchor = -1;
         more = false;
         messages.clear();
         draw();
-        if (!create) history(false, false);
+        if (!creating) history(false, false);
     }
 
     private void conversation(LinearLayout chat) {
-        LinearLayout header = bar((creating ? "新建 · " : "") + selected.optString("name"), !wide);
+        LinearLayout header = bar((creating ? "新建 · " : "") + selected.optString("name"), !wide || creating);
         chatIndicator = indicator(pc);
         header.addView(chatIndicator);
         if (!creating) header.addView(icon(R.drawable.refresh, "刷新对话", () -> history(false, true)));
         chat.addView(header);
+        if (creating) {
+            JSONObject workspace = options.optJSONObject("workspace");
+            String details = options.optString("mode", "interactive") + " · " + options.optString("model", "默认模型");
+            if (options.has("effort")) details += " · " + options.optString("effort");
+            if ("repository".equals(workspace.optString("kind"))) {
+                boolean isolated = options.optBoolean("worktree");
+                details += (isolated ? " · 新 worktree · " : " · 共享 · ") +
+                        (options.optString("branch").isEmpty() ? (isolated ? "默认分支" : "当前 HEAD") : options.optString("branch"));
+            }
+            chat.addView(text(details, 13, MUTED));
+        }
         thread = new ListView(this);
         thread.setDivider(null);
         thread.setPadding(dp(12), dp(8), dp(12), dp(8));
@@ -892,7 +908,8 @@ public final class MainActivity extends Activity {
                     .put("target", selected.getString("id")).put("prompt", prompt);
             if (creating && options != null) cmd.put("preferences", new JSONObject()
                     .put("mode", options.optString("mode", "interactive"))
-                    .put("model", options.optString("model")).put("effort", options.optString("effort")));
+                    .put("model", options.optString("model")).put("effort", options.optString("effort"))
+                    .put("worktree", options.optBoolean("worktree")).put("branch", options.optString("branch")));
             return relay.execute(cmd).getString("receipt");
         }, receipt -> {
             outgoing.status = "已提交 · 等待同步";
@@ -916,26 +933,42 @@ public final class MainActivity extends Activity {
     }
 
     private void parameters(boolean refresh) {
-        if (!refresh) parameter = "mode";
-        if (!refresh && options != null) { choices(); return; }
-        String target = selected.optString("id");
-        String op = creating ? "catalog" : "options";
+        boolean setup = newProject != null || creating;
+        if (!refresh) {
+            parameter = "mode";
+            form = newProject == null ? options : null;
+        }
+        if (!refresh && form != null) { choices(); return; }
+        LinearLayout header = settingsHeader();
+        TextView loading = text("正在加载配置…", 15, MUTED);
+        loading.setGravity(Gravity.CENTER);
+        fill(preferences, loading);
+        String target = (newProject != null ? newProject : selected).optString("id");
+        String op = setup ? "catalog" : "options";
         String device = pc;
         Relay client = relay;
-        fetch(() -> cache.load(device, op + ":" + target, refresh, () -> {
+        execute(() -> cache.load(device, (setup ? "catalog-v2" : op) + ":" + target, refresh, () -> {
             JSONObject result = client.execute(new JSONObject().put("op", op).put("target", target));
-            if (!result.has("models")) throw new Relay.Notice("请在电脑上打开目标 Session 并更新服务。");
+            if (result.optJSONArray("models") == null || (setup && result.optJSONObject("workspace") == null))
+                throw new Relay.Notice("请更新电脑端 extension 并重启 App。已有 Session 还需在电脑上打开。");
             return result;
         }), result -> {
-            if (creating && options != null) {
-                try { options.put("models", result.getJSONArray("models")); }
-                catch (org.json.JSONException e) { notice("无法更新模型列表"); return; }
-            } else options = result;
+            if (setup && form != null) {
+                try {
+                    for (String field : Arrays.asList("mode", "model", "effort", "worktree", "branch"))
+                        if (form.has(field)) result.put(field, form.get(field));
+                } catch (org.json.JSONException e) { loading.setText("配置无效，请返回后重试"); return; }
+            }
+            form = result;
+            if (!setup) options = result;
             choices();
+        }, true, () -> {
+            loading.setText("配置加载失败，点击右上角重试或返回取消");
+            header.addView(icon(R.drawable.refresh, "重新加载配置", () -> parameters(true)));
         });
     }
 
-    private void choices() {
+    private LinearLayout settingsHeader() {
         if (preferences == null) {
             if (input != null) {
                 getSystemService(android.view.inputmethod.InputMethodManager.class)
@@ -947,13 +980,51 @@ public final class MainActivity extends Activity {
             content.setVisibility(View.INVISIBLE);
         }
         preferences.removeAllViews();
-        LinearLayout header = bar("对话设置 · " + selected.optString("name"), true);
-        header.addView(icon(R.drawable.refresh, "刷新可用选项", () -> parameters(true)));
+        JSONObject target = newProject != null ? newProject : selected;
+        LinearLayout header = bar((newProject != null || creating ? "新建 · " : "对话设置 · ") + target.optString("name"), true);
         preferences.addView(header);
+        return header;
+    }
+
+    private void choices() {
+        LinearLayout header = settingsHeader();
+        header.addView(icon(R.drawable.refresh, "刷新可用选项", () -> parameters(true)));
+        boolean setup = newProject != null || creating;
+        JSONObject workspace = form.optJSONObject("workspace");
+        boolean repo = setup && "repository".equals(workspace.optString("kind"));
+        if (setup) {
+            TextView next = text(newProject != null ? "下一步" : "完成", 15, BLUE);
+            next.setMinHeight(dp(48));
+            next.setGravity(Gravity.CENTER);
+            next.setOnClickListener(v -> {
+                if (!canNavigate()) return;
+                if (repo && !form.optString("branch").isEmpty()) {
+                    JSONArray branches = workspace.optJSONArray("branches");
+                    boolean found = false;
+                    for (int i = 0; i < branches.length(); i++)
+                        if (form.optString("branch").equals(branches.optString(i))) { found = true; break; }
+                    if (!found) {
+                        parameter = "branch";
+                        choices();
+                        notice("所选分支已不可用，请重新选择。");
+                        return;
+                    }
+                }
+                JSONObject item = newProject, draft = form;
+                onBackPressed();
+                if (item != null) open(item, draft);
+                else {
+                    remember();
+                    options = draft;
+                    draw();
+                }
+            });
+            header.addView(next);
+        }
         LinearLayout tabs = box(false, PAPER);
-        String[] fields = {"mode", "model", "effort"};
-        String[] labels = {"模式", "模型", "推理级别"};
-        for (int i = 0; i < fields.length; i++) {
+        String[] fields = {"mode", "model", "effort", "branch"};
+        String[] labels = {"模式", "模型", "推理级别", "分支"};
+        for (int i = 0; i < (repo ? 4 : 3); i++) {
             String field = fields[i];
             boolean active = field.equals(parameter);
             TextView tab = text(labels[i], 15, active ? BLUE : MUTED);
@@ -971,18 +1042,41 @@ public final class MainActivity extends Activity {
             fill(tabs, tab);
         }
         preferences.addView(tabs);
-        preferences.addView(text(creating ? "新建时应用所选参数" : "选择后直接应用到当前 Session", 13, MUTED));
         List<String> names = new ArrayList<>(), values = new ArrayList<>();
-        JSONArray models = options.optJSONArray("models");
+        JSONArray models = form.optJSONArray("models");
+        if ("branch".equals(parameter) && repo) {
+            Switch toggle = new Switch(this);
+            toggle.setText("新建 worktree");
+            toggle.setPadding(dp(14), 0, dp(14), 0);
+            toggle.setMinHeight(dp(48));
+            boolean isolated = form.optBoolean("worktree");
+            toggle.setChecked(isolated);
+            toggle.setOnCheckedChangeListener((v, enabled) -> change("worktree", enabled));
+            preferences.addView(toggle);
+            preferences.addView(text(isolated ? "从所选分支创建独立工作区" : "切换分支会影响共用此目录的其他 Session", 13, MUTED));
+            names.add(isolated ? "Project 默认分支" : "保持当前 HEAD");
+            values.add("");
+            JSONArray branches = workspace.optJSONArray("branches");
+            for (int i = 0; i < branches.length(); i++) {
+                String branch = branches.optString(i);
+                names.add(branch.equals(workspace.optString("current")) ? branch + " · 上次读取时的 HEAD" : branch);
+                values.add(branch);
+            }
+        } else {
+            String hint = !setup ? "选择后直接应用到当前 Session" : repo ?
+                    (form.optBoolean("worktree") ? "新建 worktree" : "共享目录") + " · 点「分支」调整工作区" :
+                    "collection".equals(workspace.optString("kind")) ? "Collection 使用独立 worktree" : "使用所选文件夹";
+            preferences.addView(text(hint, 13, MUTED));
+        }
         if ("mode".equals(parameter)) {
             values.addAll(Arrays.asList("interactive", "plan", "autopilot"));
             names.addAll(Arrays.asList("Interactive · 交互", "Plan · 规划", "Autopilot · 自主执行"));
-        } else for (int i = 0; i < models.length(); i++) {
+        } else if (!"branch".equals(parameter)) for (int i = 0; i < models.length(); i++) {
             JSONObject model = models.optJSONObject(i);
             if ("model".equals(parameter)) {
                 names.add(model.optString("name"));
                 values.add(model.optString("id"));
-            } else if (model.optString("id").equals(options.optString("model"))) {
+            } else if (model.optString("id").equals(form.optString("model"))) {
                 JSONArray efforts = model.optJSONArray("efforts");
                 for (int j = 0; efforts != null && j < efforts.length(); j++) {
                     names.add(efforts.optString(j));
@@ -994,7 +1088,7 @@ public final class MainActivity extends Activity {
             preferences.addView(text("effort".equals(parameter) ? "请先选择支持推理级别的模型。" : "暂无可用模型，请刷新。", 15, MUTED));
             return;
         }
-        int current = values.indexOf(options.optString(parameter, "mode".equals(parameter) ? "interactive" : ""));
+        int current = values.indexOf(form.optString(parameter, "mode".equals(parameter) ? "interactive" : ""));
         if (current < 0) preferences.addView(text("当前：默认或不可用", 14, MUTED));
         ListView list = new ListView(this);
         list.setBackgroundColor(PAPER);
@@ -1013,12 +1107,18 @@ public final class MainActivity extends Activity {
         fill(preferences, list);
     }
 
-    private void change(String field, String value) {
+    private void change(String field, Object value) {
+        if (newProject != null || creating) {
+            try {
+                if (form == options) form = new JSONObject(form, new String[]{
+                        "workspace", "models", "mode", "model", "effort", "worktree", "branch"});
+                if ("model".equals(field)) form.remove("effort");
+                form.put(field, value);
+                choices();
+            } catch (org.json.JSONException e) { notice("无法保存新建选项"); }
+            return;
+        }
         run(() -> {
-            if (creating) {
-                if ("model".equals(field)) options.remove("effort");
-                return options.put(field, value);
-            }
             String target = selected.getString("id");
             JSONObject result = relay.execute(new JSONObject().put("op", "configure").put("target", target)
                     .put("field", field).put("value", value).put("expectedModel", options.optString("model")));
@@ -1026,7 +1126,7 @@ public final class MainActivity extends Activity {
                     ? "模型切换已排队，稍后请刷新选项。" : "请在桌面确认设置并刷新选项。");
             cache.write(pc, "options:" + target, result);
             return result;
-        }, result -> { options = result; choices(); });
+        }, result -> { form = options = result; choices(); });
     }
 
     private void manage(String id, JSONObject value) {

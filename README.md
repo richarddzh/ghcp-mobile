@@ -1,6 +1,6 @@
 # Copilot Mobile Relay
 
-[中文安装与配置指南](https://richarddzh.github.io/ghcp-mobile/) · [下载最新版 APK](https://github.com/richarddzh/ghcp-mobile/releases/latest/download/ghcp-mobile-relay.apk) · [功能与 UI 需求](https://richarddzh.github.io/ghcp-mobile/requirements.html) · [中文实现报告](docs/report.html) · [设计文档](docs/design.md)
+[中文安装与配置指南](https://richarddzh.github.io/ghcp-mobile/) · [下载最新版 APK](https://github.com/richarddzh/ghcp-mobile/releases/latest) · [功能与 UI 需求](https://richarddzh.github.io/ghcp-mobile/requirements.html) · [中文实现报告](docs/report.html) · [设计文档](docs/design.md)
 
 用 Android 浏览 GitHub Copilot App 中的 Session 和 Chat，选择已有 Session 发送指令，或选择已配置的 Project 新建 Session 并发送首条指令。手机和电脑分别通过 HTTPS 访问同一个私有 Azure Blob container。电脑可以在 NAT 后，不需要公网 IP、端口转发或入站服务。
 
@@ -32,7 +32,7 @@ node .\desktop\install.mjs start
 
 ## 2. 构建和配对 Android
 
-通常直接从 [Releases](https://github.com/richarddzh/ghcp-mobile/releases/latest) 下载 `ghcp-mobile-relay.apk` 和 `ghcp-mobile-relay.apk.sha256` 即可。发布版可覆盖升级；本地 debug 包签名不同，切换到发布版前需卸载并重新配对。
+从 [Releases](https://github.com/richarddzh/ghcp-mobile/releases/latest) 下载同一版本的 APK 和 `.apk.sha256`，例如 `ghcp-mobile-relay-v0.1.9.apk` 和 `ghcp-mobile-relay-v0.1.9.apk.sha256`。发布版可覆盖升级；本地 debug 包签名不同，切换到发布版前需卸载并重新配对。
 
 Android 8.0+。自行构建时，Windows 上安装 JDK 17 和 Android SDK Platform 35、Build Tools 35.0.0、Platform Tools，设置 `JAVA_HOME` 和 `ANDROID_HOME`。构建脚本下载并校验 ZXing。在 PowerShell 中运行：
 
@@ -43,7 +43,9 @@ Android 8.0+。自行构建时，Windows 上安装 JDK 17 和 Android SDK Platfo
 
 `android\build\ghcp-mobile-relay.apk` 为个人测试用 debug 签名包。只在受信任且有锁屏保护的设备上使用。
 
-选择电脑和 Project，展开父子 Session，点击名称查看最近最多 12 条消息，滚到顶部加载更早内容。点 Project 的加号新建，点输入框旁的滑杆选择模型、推理级别和模式。点电脑状态圆点可检测响应。重新打开优先使用本地加密缓存，点刷新图标获取新回答。可预览回复链接中的文本、图片和静态网页。仅支持本机保存的对话历史，审批仍在桌面进行。
+点 Project 的加号，选择模式、模型、推理级别和分支，再点「下一步」输入首条指令。Git 仓库默认复用当前 checkout，切换 branch 会影响共用目录的 Session。需要隔离时开启「新建 worktree」。发送首条指令后才创建 Session。
+
+选择电脑和 Project，展开父子 Session，点击名称查看最近最多 12 条消息，滚到顶部加载更早内容。点输入框旁的滑杆修改对话参数。点电脑状态圆点可检测响应。重新打开优先使用本地加密缓存，点刷新图标获取新回答。可预览回复链接中的文本、图片和静态网页。仅支持本机保存的对话历史，审批仍在桌面进行。
 
 ## 3. 协议和运行边界
 

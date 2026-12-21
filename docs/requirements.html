@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>功能与 UI 需求 · Copilot Mobile Relay · v0.1.8</title>
+<title>功能与 UI 需求 · Copilot Mobile Relay · v0.1.9</title>
 <style>
 body{max-width:50rem;margin:auto;padding:1.25rem;font:16px/1.75 system-ui,sans-serif;color:#202f43;overflow-wrap:anywhere}
 nav,footer{display:flex;flex-wrap:wrap;gap:.4rem 1rem}
@@ -18,7 +18,7 @@ li{margin:.6rem 0}ol{padding-left:1.5rem}
 <header>
 <nav><a href="index.html">安装指南</a><a href="report.html">实现报告</a><a href="https://github.com/richarddzh/ghcp-mobile/blob/main/docs/design.md">技术设计</a></nav>
 <h1>功能与 UI 需求</h1>
-<p>Copilot Mobile Relay · 需求基线 v0.1.8 · Android 客户端与 Windows 电脑服务</p>
+<p>Copilot Mobile Relay · 需求基线 v0.1.9 · Android 客户端与 Windows 电脑服务</p>
 <p>用户在电脑上的 GitHub Copilot App 中开始工作，离开电脑后，用手机找到同一条对话，查看进展、打开生成的文件、追加指令或开始新任务。电脑可以在 NAT 后面，手机可以使用蜂窝网络。</p>
 <aside>以下编号用于跟踪需求和验收。版本号标明整理需求时对应的版本。实际支持范围见<a href="#limits">当前边界</a>，验收清单不代表已完成真机验证。</aside>
 <p>Project 指桌面 App 中的项目。Session 指一条有独立上下文的对话。runtime 指在电脑上运行这条对话、调用工具的程序。手机用户只需选择电脑、Project 和 Session。</p>
@@ -48,6 +48,7 @@ li{margin:.6rem 0}ol{padding-left:1.5rem}
 <dd>即使电脑只打开一个正在工作的 Autopilot Session，手机也能向它追加指令，不要求另开对话转发。空闲时继续下一轮。默认保留上下文、mode 和权限。无法发送时说明原因。区分已提交、已收到回执、执行结果未确认和模型回复，避免重复发送。</dd>
 <dt>F09 · 新建 Session</dt>
 <dd>在选定 Project 下输入首条 prompt 并新建顶层 Session，即使该 Project 还没有任何 Session。新对话直接显示在目标 Project 下，不挂在转发请求的活跃 Session 下，也不向它发送首条消息。</dd>
+<dd>Git 仓库默认不新建 worktree，保持当前 HEAD。允许选择已有 branch，明确提示共享目录切换的影响。开启 worktree 时可选基础 branch。发送首条指令前取消不得创建 Session 或切换 branch。</dd>
 <dt>F10 · 选择运行参数</dt>
 <dd>新建和已有 Session 均提供 model、reasoning 级别和 mode 选择。支持 autopilot、plan、interactive。按实际可用模型、推理能力和策略展示选项。不能修改或未生效时明确提示；普通发送不隐式切换设置。</dd>
 </dl>
@@ -83,16 +84,16 @@ li{margin:.6rem 0}ol{padding-left:1.5rem}
 <dt>UI10 · 发送后立即看到消息</dt>
 <dd>发送即显示本人的气泡及发送状态。已有 Session 收到回执后自动刷新，桌面历史尚未更新时保留气泡，匹配成功后只显示一份。自动补读不得重发指令。发送未确认时保留输入内容，不覆盖新草稿。</dd>
 <dt>UI11 · 独立的对话设置页</dt>
-<dd>模式、模型和推理级别分为三个标签，使用带选中标记的单选列表。可刷新可用选项，切换标签能看到当前值，返回对话保留草稿和阅读位置。</dd>
+<dd>点新建或调参按钮立即进入配置页，等待期间可返回取消，失败后停留并可重试，取消后迟到的响应不能重开页面。模式、模型和推理级别使用带选中标记的单选列表，新建 Git Session 时另有分支标签和 worktree 开关。返回对话保留草稿和阅读位置。</dd>
 </dl>
 <h2 id="delivery">交付与版本</h2>
 <dl>
 <dt>D01 · 仓库与发布</dt>
-<dd>Windows 服务、Android 客户端和文档统一维护在 richarddzh/ghcp-mobile 的 main 分支。通过 GitHub Actions 自动构建、签名并发布 GitHub Release，安装包名为 <code>ghcp-mobile-relay.apk</code>，提供 SHA-256 校验文件。</dd>
+<dd>Windows 服务、Android 客户端和文档统一维护在 richarddzh/ghcp-mobile 的 main 分支。通过 GitHub Actions 自动构建、签名并发布 GitHub Release。APK 和校验文件名均包含版本号，例如 <code>ghcp-mobile-relay-v0.1.9.apk</code> 和 <code>ghcp-mobile-relay-v0.1.9.apk.sha256</code>。</dd>
 <dt>D02 · 中文文档</dt>
 <dd>仓库保留需求文档、技术设计和 HTML 设计实现报告。GitHub Pages 标注适用版本，提供对应下载链接及完整的电脑安装、Azure 配置、启动、扫码、验证、升级、停用和故障排查步骤。</dd>
 </dl>
-<h2 id="limits">v0.1.8 当前边界</h2>
+<h2 id="limits">v0.1.9 当前边界</h2>
 <ul>
 <li>目录受桌面 App 接口可见范围限制。历史读取依赖电脑上的本地记录，云端或远程 Session 可能只能列出。已有 Session 修改参数需要目标 runtime 接入。审批保留在桌面。</li>
 <li>当前以 720 dp 可用宽度切换双栏；历史每页最多 12 条；手机加密缓存合计 32 MiB，可被清理。缓存命中时，查看电脑上的新回复需刷新。</li>

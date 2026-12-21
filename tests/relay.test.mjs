@@ -285,6 +285,38 @@ test('concurrent consumers and replay only submit once, including multiline prom
   assert.ok(!f.files.has('inbox'));
 });
 
+test('standalone Chat uses real session IDs for operations and no repo for creation', async () => {
+  const chat = randomUUID(), calls = [];
+  const session = { sessionId: 'host', rpc: {
+    model: { list: () => ({ list: [] }), getSelectionPolicy: () => ({ models: [] }) },
+    tools: { execute: ({ name, arguments: args }) => {
+      if (name === 'list_repositories') return 'Found 0 repositories';
+      if (name === 'list_sessions_and_chats') return JSON.stringify([
+        { id: chat, name: 'Standalone', type: 'chat', project_id: null },
+        { id: 'child', creator_session_id: chat, type: 'session' }
+      ]);
+      calls.push([name, args]);
+      return 'accepted';
+    } }
+  } };
+  const result = await dispatch(session, { op: 'list' });
+  assert.deepEqual(result.projects, [{ id: 'adhoc:chat', name: 'Chat' }]);
+  assert.deepEqual(result.sessions.map(s => s.project), ['adhoc:chat', 'adhoc:chat']);
+  assert.equal(result.sessions[1].parent, chat);
+  const target = result.projects[0].id;
+  assert.equal((await dispatch(session, { op: 'history', target: chat })).visible, true);
+  assert.equal((await dispatch(session, { op: 'history', target })).visible, false);
+  assert.equal((await dispatch(session, { op: 'catalog', target })).workspace.kind, 'chat');
+  await dispatch(session, { op: 'send', target: chat, prompt: 'continue' });
+  await dispatch(session, { op: 'create', target, prompt: 'start', preferences: { mode: 'plan' } });
+  await assert.rejects(dispatch(session, { op: 'create', target, prompt: 'start', preferences: { worktree: true } }), /checkout/);
+  assert.deepEqual(calls, [
+    ['send_session_message', { session_id: chat, message: 'continue' }],
+    ['create_session', { session_kind: 'chat', detached: true, coordinate_with_creator: false,
+      kickoff: { mode: 'plan', prompt: 'start' } }]
+  ]);
+});
+
 test('create a top-level session in the selected empty project with interactive kickoff', async () => {
   const f = fixture();
   const cmd = { op: 'create', target: 'empty', prompt: 'review', mode: 'autopilot' };

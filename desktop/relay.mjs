@@ -69,6 +69,7 @@ async function list(session, name) {
 }
 
 const modes = ['interactive', 'plan', 'autopilot'];
+const chatFolder = { id: 'adhoc:chat', name: 'Chat' };
 
 async function workspace(project) {
   if (project.container_kind === 'folder') return { kind: 'folder' };
@@ -136,20 +137,24 @@ export async function dispatch(session, cmd) {
     const sessions = await list(session, 'list_sessions_and_chats');
     const projects = await list(session, 'list_repositories');
     return {
-      sessions: sessions.map(({ id, name, project_name, project_id, creator_session_id, type }) =>
-        ({ id, name: name || id, group: project_name || type, project: project_id,
-          parent: creator_session_id, host: id === session.sessionId && typeof session.send !== 'function' })),
-      projects: projects.map(({ id, name }) => ({ id, name: name || id }))
+      sessions: sessions.map(({ id, name, project_name, project_id, creator_session_id, type }) => {
+        const chat = type === 'chat' || !project_id;
+        return { id, name: name || id, group: chat ? chatFolder.name : project_name || project_id,
+          project: chat ? chatFolder.id : project_id, parent: creator_session_id,
+          host: id === session.sessionId && typeof session.send !== 'function' };
+      }),
+      projects: [...projects.map(({ id, name }) => ({ id, name: name || id })), chatFolder]
     };
   }
   if (op === 'history' || op === 'preview') {
     return { visible: typeof target === 'string' &&
       (await list(session, 'list_sessions_and_chats')).some(row => row.id === target) };
   }
-  const project = (op === 'catalog' || op === 'create') &&
+  const chat = target === chatFolder.id;
+  const project = !chat && (op === 'catalog' || op === 'create') &&
     (await list(session, 'list_repositories')).find(row => row.id === target);
-  if (op === 'catalog' && project)
-    return { models: await catalog(session), workspace: await workspace(project) };
+  if (op === 'catalog' && (chat || project))
+    return { models: await catalog(session), workspace: chat ? { kind: 'chat' } : await workspace(project) };
   if (['options', 'configure'].includes(op) && target === session.sessionId &&
       (await list(session, 'list_sessions_and_chats')).some(row => row.id === target))
     return configure(session, cmd);
@@ -163,11 +168,12 @@ export async function dispatch(session, cmd) {
     }
     return { receipt: await call(session, 'send_session_message', { session_id: target, message: prompt }) };
   }
-  if (op === 'create' && project) {
+  if (op === 'create' && (chat || project)) {
     const { worktree = false, branch = '' } = cmd.preferences ?? {};
     if (typeof worktree !== 'boolean' || typeof branch !== 'string') throw Error('Invalid workspace');
-    const placement = {};
-    if (project.container_kind !== 'folder')
+    if (chat && (branch || worktree)) throw Error('Chat has no checkout');
+    const placement = chat ? { session_kind: 'chat' } : { project_id: target };
+    if (!chat && project.container_kind !== 'folder')
       placement.workspace_type = project.container_kind === 'collection' || worktree ? 'worktree' : 'branch';
     if (branch) {
       if (!(await workspace(project)).branches?.includes(branch)) throw Error('Branch unavailable');
@@ -186,7 +192,7 @@ export async function dispatch(session, cmd) {
       }
     }
     return { receipt: await call(session, 'create_session', {
-      project_id: target, ...placement, kickoff, detached: true, coordinate_with_creator: false
+      ...placement, kickoff, detached: true, coordinate_with_creator: false
     }) };
   }
   throw Error('Unsupported operation or target');

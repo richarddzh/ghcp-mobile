@@ -5,6 +5,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class SessionTree {
+    static final String CHAT = "adhoc:chat";
+
+    private static String groupId(JSONObject item) {
+        String project = item.isNull("project") ? "" : item.optString("project");
+        return project.isEmpty() ? CHAT : project;
+    }
+
     static final class Outgoing {
         final String prompt;
         final Set<String> known = new HashSet<>();
@@ -64,18 +71,18 @@ final class SessionTree {
 
     static Map<String,Group> build(JSONArray sessions) {
         Map<String,Group> groups = new LinkedHashMap<>();
+        groups.put(CHAT, new Group("Chat"));
         Map<String,Row> rows = new LinkedHashMap<>();
         for (int i = 0; i < sessions.length(); i++) {
             JSONObject item = sessions.optJSONObject(i);
             rows.put(item.optString("id"), new Row(item));
         }
         for (Row row : rows.values()) {
-            String name = row.item.optString("group", "Chats");
-            String key = row.item.optString("project", name);
-            Group group = groups.computeIfAbsent(key, ignored -> new Group(name));
+            String key = groupId(row.item);
+            Group group = groups.computeIfAbsent(key, ignored -> new Group(row.item.optString("group", key)));
             group.count++;
             Row parent = rows.get(row.item.optString("parent"));
-            if (parent != null && key.equals(parent.item.optString("project", parent.item.optString("group", "Chats")))
+            if (parent != null && key.equals(groupId(parent.item))
                     && !cyclic(row, rows)) parent.children.add(row);
             else group.roots.add(row);
         }

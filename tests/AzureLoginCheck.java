@@ -111,6 +111,16 @@ public final class AzureLoginCheck {
         Map<String,SessionTree.Group> tree = SessionTree.build(sessions);
         assert tree.get("p").roots.size() == 1 && tree.get("p").roots.get(0).children.size() == 1;
         assert tree.get("other").roots.size() == 1;
+        sessions.put(new JSONObject().put("id", "solo").put("group", "chat").put("parent", "root"));
+        sessions.put(new JSONObject().put("id", "nested").put("project", JSONObject.NULL).put("parent", "solo"));
+        sessions.put(new JSONObject().put("id", "standalone").put("project", "adhoc:chat"));
+        sessions.put(new JSONObject().put("id", "repo").put("project", "real").put("group", "Chat"));
+        tree = SessionTree.build(sessions);
+        assert tree.keySet().iterator().next().equals(SessionTree.CHAT);
+        SessionTree.Group chats = tree.get(SessionTree.CHAT);
+        assert chats.count == 3 && chats.roots.size() == 2;
+        assert chats.roots.get(0).children.get(0).item.getString("id").equals("nested");
+        assert tree.get("real").count == 1 && tree.get("p").count == 2;
         List<JSONObject> loaded = Arrays.asList(new JSONObject().put("id","old"),
                 new JSONObject().put("id","new").put("ref","r"));
         JSONArray latest = new JSONArray().put(loaded.get(1));

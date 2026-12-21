@@ -1,6 +1,6 @@
 # Copilot Mobile Relay 技术设计
 
-本文对应 [v0.1.11](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.11)。参见[功能与 UI 需求及验收清单](https://richarddzh.github.io/ghcp-mobile/requirements.html)和[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
+本文对应 [v0.1.12](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.12)。参见[功能与 UI 需求及验收清单](https://richarddzh.github.io/ghcp-mobile/requirements.html)和[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
 
 首次运行 `.\setup.ps1`，输入 Storage Account Resource ID。脚本通过 Azure CLI 查询订阅所属租户并校验 Blob endpoint，创建独立私有 container，安装 extension 并启动服务。脚本不分配 Azure 角色。旧版配置需通过 `.\setup.ps1 -Rotate` 更换。
 
@@ -9,6 +9,8 @@
 ## 1. 结论
 
 Android 和电脑可以通过 Azure Blob Storage 双向传递指令和回执。两端只发起出站 HTTPS 请求，手机不需要知道电脑的地址。电脑端复用 GitHub Copilot App 当前登录用户的 Session 管理能力。
+
+`Chat` 是每台电脑的虚拟目录，收纳 `list_sessions_and_chats` 返回的 Chat 和未关联 Project 的 Session。浏览、发送和配置仍使用真实 Session ID。新建时使用 `session_kind: chat`，不传 `project_id`、branch 或 worktree，独立于转发请求的 Session。
 
 目前已经在本机通过 extension 读取到桌面 App 的 Session 和 Project 列表。Android APK 已生成并通过签名校验。发送和新建的调用参数已在模拟环境核对，尚未用真实手机和 Azure Storage 完成这两条路径的端到端验收。
 

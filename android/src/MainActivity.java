@@ -425,7 +425,7 @@ public final class MainActivity extends Activity {
             if (project != null) for (int i = 0; i < projects.length(); i++) {
                 JSONObject p = projects.optJSONObject(i);
                 if (project.equals(p.optString("id"))) {
-                    header.addView(icon(R.drawable.add, "新建 Session", () -> {
+                    header.addView(icon(R.drawable.add, SessionTree.CHAT.equals(project) ? "新建 Chat" : "新建 Session", () -> {
                         newProject = p;
                         parameters(false);
                     }));
@@ -476,10 +476,10 @@ public final class MainActivity extends Activity {
     }
 
     private void projects(List<Supplier<View>> rows) {
-        if (groups.isEmpty()) rows.add(() -> text("暂无项目，可刷新目录", 14, MUTED));
         groups.forEach((id, group) -> {
             boolean open = id.equals(project);
-            if (wide || project == null) rows.add(() -> row(R.drawable.project, group.name + "  ·  " + group.count,
+            boolean chat = SessionTree.CHAT.equals(id);
+            if (wide || project == null) rows.add(() -> row(chat ? R.drawable.session : R.drawable.project, group.name + "  ·  " + group.count,
                     wide ? 1 : 0, open, () -> {
                         remember();
                         if (!wide) navIndex = navY = 0;
@@ -487,7 +487,7 @@ public final class MainActivity extends Activity {
                         draw();
                     }));
             if (!open) return;
-            if (group.count == 0) rows.add(() -> text("暂无对话，点 + 新建", 14, MUTED));
+            if (group.count == 0) rows.add(() -> text(chat ? "暂无独立对话，可刷新目录" : "暂无对话，点 + 新建", 14, MUTED));
             for (SessionTree.Row item : group.roots) session(rows, item, wide ? 2 : 0);
         });
     }
@@ -1180,6 +1180,7 @@ public final class MainActivity extends Activity {
         } else {
             String hint = !setup ? "选择后直接应用到当前 Session" : repo ?
                     (form.optBoolean("worktree") ? "新建 worktree" : "共享目录") + " · 点「分支」调整工作区" :
+                    "chat".equals(workspace.optString("kind")) ? "独立 Chat，不关联 Project" :
                     "collection".equals(workspace.optString("kind")) ? "Collection 使用独立 worktree" : "使用所选文件夹";
             preferences.addView(text(hint, 13, MUTED));
         }

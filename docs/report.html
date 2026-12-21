@@ -66,7 +66,7 @@ footer{padding:0 0 36px}
 <div class="node"><b>Windows 单机服务</b><span>读取指令 · 写入回执</span></div>
 </div>
 <p>箭头表示 HTTPS 连接的发起方向。两端只访问 Storage，手机使用蜂窝网络、电脑位于家庭路由器或公司 NAT 后时，双方仍可通过同一个 container 交换数据，前提是网络策略允许访问该 endpoint。</p>
-<p>在电脑运行 <code>.\setup.ps1</code>，粘贴 Storage Account Resource ID。脚本通过 Azure CLI 确认订阅、租户和 Blob 地址，提示创建或复用 Android 应用注册，创建私有 container，安装用户级 extension，显示二维码并启动服务。</p>
+<p>在电脑运行 <code>.\setup.ps1</code>，粘贴 Storage Account Resource ID。脚本通过 Azure CLI 确认订阅、租户和 Blob 地址，自动复用该 Storage Account 对应的唯一兼容 Android 应用注册，找不到同名注册时才提示创建。每台电脑使用独立的私有 container 和配对密钥。脚本安装用户级 extension，显示二维码并启动服务。</p>
 <p>日常只运行 <code>node .\desktop\install.mjs start</code>。本地 runtime 自动通过 Windows named pipe 接入，服务统一轮询 Azure，无需逐个配置 Session。电脑休眠、退出 App 或所有本地 runtime 停止时，轮询暂停。</p>
 </section>
 <section>

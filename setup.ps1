@@ -65,18 +65,38 @@ try {
         throw 'Resource ID mismatch or unsupported Blob endpoint. Use a standard public Azure endpoint.'
     }
     if (!$ClientId) {
-        Write-Host "Register a single-tenant Android public client in $tenant (no client secret or role assignment)."
-        $answer = Read-Host 'Press Enter to register, or paste an existing Android client ID (Ctrl+C to cancel)'
-        if ($answer) { $ClientId = [guid]$answer }
-    }
-    if (!$ClientId) {
+        $name = "Copilot Mobile Relay - $account"
+        $redirect = 'dev.mobile.relay://auth'
         $original = (Invoke-Azure account show).id
         try {
             Invoke-Azure account set --subscription $subscription
-            $app = Invoke-Azure ad app create --display-name "Copilot Mobile Relay - $account" `
-                --sign-in-audience AzureADMyOrg --public-client-redirect-uris 'dev.mobile.relay://auth'
-            $ClientId = [guid]$app.appId
-            Write-Host "Android client ID: $ClientId (reuse with -ClientId if setup is interrupted)"
+            try {
+                $apps = @(Invoke-Azure ad app list --filter "displayName eq '$name'" --all)
+            } catch {
+                throw "Cannot look up '$name' in $tenant. Retry with -ClientId <verified Android client ID>. $($_.Exception.Message)"
+            }
+            if ($apps.Count) {
+                $compatible = @($apps | Where-Object {
+                    $_.displayName -eq $name -and $_.signInAudience -eq 'AzureADMyOrg' -and
+                    $_.publicClient.redirectUris -ccontains $redirect
+                })
+                if ($compatible.Count -ne 1) {
+                    throw "Found $($compatible.Count) compatible registrations named '$name' in $tenant. Verify the app and rerun with -ClientId <Android client ID>."
+                }
+                $ClientId = [guid]$compatible[0].appId
+                Write-Host "Reusing '$name' in $tenant (Android client ID: $ClientId)"
+            } else {
+                Write-Host "No '$name' found in $tenant. Registration creates a single-tenant Android public client without a secret or role assignment."
+                $answer = Read-Host 'Press Enter to register, or paste an existing Android client ID (Ctrl+C to cancel)'
+                if ($answer) {
+                    $ClientId = [guid]$answer
+                } else {
+                    $app = Invoke-Azure ad app create --display-name $name `
+                        --sign-in-audience AzureADMyOrg --public-client-redirect-uris $redirect
+                    $ClientId = [guid]$app.appId
+                    Write-Host "Android client ID: $ClientId"
+                }
+            }
         } finally {
             Invoke-Azure account set --subscription $original
         }

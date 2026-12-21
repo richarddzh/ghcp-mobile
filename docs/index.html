@@ -95,7 +95,7 @@ Set-Location .\ghcp-mobile</code></pre>
 <pre><code>.\setup.ps1</code></pre>
 <ol>
 <li>粘贴 Resource ID。脚本安装依赖，优先复用 Azure CLI 登录；若需要登录，脚本通过 Azure Resource Manager 查询订阅所属租户，指定该租户启动登录。选择有权访问订阅的账号，按提示完成多重身份验证（MFA）。</li>
-<li>核对租户，按 Enter 确认创建单租户应用注册，或粘贴已有 Client ID。注册时脚本暂时切换 Azure CLI 订阅，完成后恢复。请记录输出的 Client ID，重试时可以复用。</li>
+<li>脚本在目标租户中查找 <code>Copilot Mobile Relay - &lt;Storage Account 名&gt;</code>，自动复用唯一兼容的单租户 Android 应用注册。没有同名注册时，按 Enter 确认创建或粘贴已有 Client ID。查询失败或同名注册无法唯一匹配时，核对后运行 <code>.\setup.ps1 -ClientId &lt;GUID&gt;</code>。脚本临时切换 Azure CLI 订阅，完成后恢复。</li>
 <li>脚本创建独立私有 container，名称以 <code>copilot-mobile-</code> 开头，验证 Blob 读取权限，安装 extension，显示二维码并直接启动服务。首次无需再执行 start。</li>
 </ol>
 <p>配置保存在 <code>%USERPROFILE%\.copilot\mobile-relay\config.json</code>，用户级 extension 和本机密钥位于 <code>%USERPROFILE%\.copilot\extensions\mobile-relay</code>。限制其他用户读取。首次安装后完全退出并重启 Copilot App，打开普通本地 Session，按提示批准必要权限。</p>

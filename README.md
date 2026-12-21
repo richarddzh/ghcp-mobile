@@ -20,7 +20,9 @@
 .\setup.ps1
 ```
 
-脚本会按需启动 Azure 登录。按 Enter 确认创建单租户 Android 应用注册，或粘贴管理员提供的 Client ID。脚本会创建私有 container，安装用户级 extension，启动服务并显示二维码。重启 Copilot App，打开普通本地 Session。看到 `Connected runtimes` 后，手机进入设置，扫码、核对信息并在浏览器登录 Azure。不要分享二维码或 `config.json`。
+脚本会按需启动 Azure 登录，在目标租户自动查找并复用 `Copilot Mobile Relay - <Storage Account 名>` 对应的单租户 Android 应用注册。找不到同名注册时，按 Enter 确认创建，或粘贴已有 Client ID。使用自定义名称或没有目录查询权限时，可运行 `.\setup.ps1 -ClientId <GUID>` 跳过查找。
+
+每台电脑单独创建私有 container 和配对密钥。脚本安装用户级 extension，启动服务并显示二维码。重启 Copilot App，打开普通本地 Session。看到 `Connected runtimes` 后，手机进入设置，扫码、核对信息并在浏览器登录 Azure。不要分享二维码或 `config.json`。
 
 从 v0.1.2 升级先停止旧服务，运行 `.\setup.ps1 -Rotate` 并重新扫码。之后日常启动只需：
 

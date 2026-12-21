@@ -147,7 +147,7 @@ public final class MainActivity extends Activity {
         create.setEnabled(!busy && (selected == null ? projects.length() > 0 : !selected.optBoolean("host")));
         progress.setVisibility(busy ? View.VISIBLE : View.INVISIBLE);
         status.setText(selected != null && selected.optBoolean("host")
-                ? "手机暂时只能查看这条对话。请在电脑上再打开一条本地对话供服务转发指令，然后返回列表刷新。\n" + message : message);
+                ? "当前电脑端不支持直接发送。请更新电脑服务和 extension，重启 Copilot App 后刷新列表。\n" + message : message);
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {

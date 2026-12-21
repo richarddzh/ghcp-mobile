@@ -31,7 +31,7 @@ export async function attach(path, key, session) {
     await once(socket, 'connect');
     const link = channel(socket, key);
     const nonce = randomUUID();
-    link.send('hello', { nonce, id: session.sessionId });
+    link.send('hello', { nonce, id: session.sessionId, direct: typeof session.send === 'function' });
     let sequence = 0;
     while (!socket.destroyed) {
       const id = `${nonce}:${sequence++}`;
@@ -54,7 +54,7 @@ export async function serve(path, key) {
     socket.on('error', () => socket.destroy());
     socket.setTimeout(10000, () => socket.destroy());
     const link = channel(socket, key);
-    link.read('hello').then(({ nonce, id }) => {
+    link.read('hello').then(({ nonce, id, direct }) => {
       if (!id || !nonce || socket.destroyed) return socket.destroy();
       socket.setTimeout(0);
       let sequence = 0;
@@ -67,7 +67,7 @@ export async function serve(path, key) {
         if (result.failed) throw Error('Desktop tool unavailable');
         return result;
       };
-      clients.set(socket, { id, client, socket });
+      clients.set(socket, { id, client, socket, direct: direct === true });
       socket.once('close', () => clients.delete(socket));
     }).catch(() => socket.destroy());
   });
@@ -77,13 +77,20 @@ export async function serve(path, key) {
     server,
     get size() { return clients.size; },
     async execute(cmd) {
-      const available = [...clients.values()].filter(c => cmd.op !== 'send' || c.id !== cmd.target);
-      for (const { client, socket } of available) {
+      const available = [...clients.values()];
+      if (cmd.op === 'send') {
+        // Never retry through a different session after an ambiguous direct send.
+        const target = available.find(c => c.id === cmd.target && c.direct);
+        if (target) return target.client(cmd);
+      }
+      for (const { id, client, socket } of available) {
+        if (cmd.op === 'send' && id === cmd.target) continue;
         try {
           const result = await client(cmd);
           if (cmd.op === 'list') {
-            const ids = new Set([...clients.values()].map(c => c.id));
-            for (const row of result.sessions) row.host = ids.size === 1 && ids.has(row.id);
+            const connected = [...clients.values()];
+            for (const row of result.sessions)
+              row.host = !connected.some(c => c.id !== row.id || c.direct);
           }
           return result;
         } catch (error) {

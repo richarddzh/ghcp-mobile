@@ -30,7 +30,7 @@ async function* records(file) {
 function visible({ id, type, timestamp, data, agentId }) {
   if (!data || agentId || !uuid.test(id)) return;
   let role, text;
-  if (type === 'user.message' && (!data.delivery || ['idle', 'steering', 'immediate', 'enqueue'].includes(data.delivery)) && !data.source) {
+  if (type === 'user.message' && (!data.delivery || ['idle', 'steering', 'queued', 'immediate', 'enqueue'].includes(data.delivery)) && !data.source) {
     role = 'user';
     text = data.content;
   } else if (type === 'assistant.message' && (!data.phase || ['final', 'commentary', 'final_answer'].includes(data.phase))) {

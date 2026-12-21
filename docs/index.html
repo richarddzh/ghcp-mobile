@@ -35,10 +35,11 @@ footer{padding-bottom:30px;color:#546277;font-size:14px}
 <body>
 <header><div>
 <small>COPILOT MOBILE RELAY &nbsp; / &nbsp; WINDOWS + ANDROID</small>
-<h1>安装与配置指南</h1>
+<h1>安装与配置指南 · v0.1.6</h1>
 <p>在 Windows 上运行 GitHub Copilot App，用 Android 浏览 Session、发送指令或新建 Session。两端通过同一个 Azure Blob container 收发加密消息，电脑无需公网 IP 或开放端口。</p>
-<a href="https://github.com/richarddzh/ghcp-mobile/releases/latest/download/ghcp-mobile-relay.apk">下载 Android APK</a>
-<a href="https://github.com/richarddzh/ghcp-mobile/releases/latest">版本与校验文件</a>
+<a href="https://github.com/richarddzh/ghcp-mobile/releases/download/v0.1.6/ghcp-mobile-relay.apk">下载 Android APK · v0.1.6</a>
+<a href="https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.6">v0.1.6 校验文件</a>
+<a href="https://github.com/richarddzh/ghcp-mobile/releases/latest">最新 Release</a>
 <a href="https://github.com/richarddzh/ghcp-mobile">源代码</a>
 </div></header>
 <main>
@@ -104,7 +105,7 @@ Set-Location .\ghcp-mobile</code></pre>
 <section id="phone">
 <h2>05　安装 APK 与配对</h2>
 <ol>
-<li>打开 <a href="https://github.com/richarddzh/ghcp-mobile/releases/latest">GitHub 最新 Release</a>，从同一版本的 Assets 下载 <code>ghcp-mobile-relay.apk</code> 和 <code>ghcp-mobile-relay.apk.sha256</code>。可在 Windows 下载目录中运行下面的校验命令。</li>
+<li>打开 <a href="https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.6">GitHub Release v0.1.6</a>，从同一版本的 Assets 下载 <code>ghcp-mobile-relay.apk</code> 和 <code>ghcp-mobile-relay.apk.sha256</code>。可在 Windows 下载目录中运行下面的校验命令。</li>
 <li>在手机打开 APK，按 Android 提示允许安装，安装后可关闭该权限。以前安装过 debug 包时，需先卸载。</li>
 <li>首次使用第 04 步显示的二维码。若需再次显示，另开 Windows Terminal，在仓库根目录运行：<pre><code>node .\desktop\install.mjs qr</code></pre>若首次窗口过窄导致服务没启动，放大窗口后用 <code>node .\desktop\install.mjs start --pair</code>。</li>
 <li>看到 Connected runtimes 后，打开 Copilot Relay，点击「配对电脑」，允许相机权限并扫码。核对电脑名、container、Tenant 和 Client ID，点击「登录 Azure」。在系统浏览器选择有权限的账号，确认应用名称和访问权限，完成登录后返回客户端。</li>
@@ -124,11 +125,11 @@ if ((Get-FileHash $apk -Algorithm SHA256).Hash -ne $expected) {
 <h2>06　验证连接</h2>
 <ol>
 <li>手机切换到蜂窝网络，点击「刷新」。展开 Project，按桌面返回的父子关系浏览 Session。点击对话名称查看最近的消息，向上滚到顶部或点击「加载更早的消息」。</li>
-<li>选择另一个测试 Session，发送「只回复 OK，不修改文件」。手机应收到桌面回执。到桌面检查目标 Session 是否只收到一次指令。</li>
+<li>只打开一个本地测试 Session，确认服务显示 <code>Connected runtimes: 1</code>。在手机上打开同一条对话，点击「发送指令」，输入「只回复 OK，不修改文件」。收到回执后刷新对话，检查指令是否只出现一次。</li>
 <li>点击「新建 Session」，选择测试 Project，输入首条指令。收到回执后刷新列表，确认新 Session 和首条 prompt 正确。</li>
 </ol>
 <p>收到回执后，点击对话页的「刷新」查看最新回答。列表不传正文，打开对话才加载最近最多 12 条消息，手机渲染 Markdown。云端、远程或电脑上缺少本地记录的对话可能列出但无法查看历史。审批仍在桌面进行。已有 Session 保留原有权限，新建 Session 使用 interactive 模式。</p>
-<p><b>为什么手机上有的对话只读？</b>Session 就是桌面左侧的一条对话。runtime 是负责运行这条对话、调用工具的程序。即使对话还在列表里，程序也可能已经停止。手机给「修复登录」发送「跑一下测试」时，电脑服务借另一条正在运行的对话调用转发工具，只把这句指令送给「修复登录」。桌面工具不允许发给调用者自己。如果只有「修复登录」在运行，请再打开一条普通本地对话，等服务显示两个已连接的 runtime 后返回手机列表刷新。桌面直接输入始终可用。</p>
+<p><b>继续电脑上的 Autopilot 任务：</b>只需保留原来的本地对话。比如电脑正在修复登录问题，手机可以在这条对话里追加「也检查一下登录过期的情况」。指令直接交给这条对话，保留原来的模式和权限。正在执行的命令不会因此被强制停止。若仍显示只读，请按下一节更新电脑服务和 extension，重启桌面 App，再返回手机刷新列表。</p>
 </section>
 <section id="manage">
 <h2>07　续期、更新和停用</h2>

@@ -43,7 +43,7 @@ footer{padding:0 0 36px}
 <header><div>
 <small>GHCP-MOBILE &nbsp; / &nbsp; ANDROID + WINDOWS &nbsp; / &nbsp; V0.1</small>
 <h1>Copilot Mobile Relay</h1>
-<p>中文设计与实现报告 · Android 与 Windows 桌面服务</p>
+<p>中文设计与实现报告 · v0.1.6 · Android 与 Windows 桌面服务</p>
 <p>手机通过 Azure Blob Storage 向自己的电脑发送指令。电脑保留 GitHub Copilot App 的登录状态、Session 和工作目录，无需开放入站端口。</p>
 </div></header>
 <main>
@@ -76,11 +76,11 @@ footer{padding:0 0 36px}
 <tbody>
 <tr><td>浏览 Session</td><td>点击刷新，调用 <code>list_sessions_and_chats</code> 和 <code>list_repositories</code>。手机按 Project 分组，按桌面提供的父子关系展开对话。列表不传正文。</td></tr>
 <tr><td>查看对话</td><td>打开时读取本机最近最多 12 条消息，滚到顶部加载上一页。手机用 CommonMark 显示标题、列表、引用和代码。云端、远程或缺少本机记录的 Session 暂不支持历史阅读。</td></tr>
-<tr><td>发送指令</td><td>选择已有 Session 并输入 prompt。电脑再次核对完整 ID，调用 <code>send_session_message</code>。目标沿用原来的模式和权限。</td></tr>
+<tr><td>发送指令</td><td>电脑核对完整 ID，优先使用目标对话的 <code>session.send()</code>。没有直发入口时才由其他对话调用 <code>send_session_message</code>。目标沿用原来的模式和权限。</td></tr>
 <tr><td>新建 Session</td><td>选择一个已配置的 Project，输入首条 prompt。电脑调用 <code>create_session</code>，以 <code>interactive</code> 模式启动。刷新后可在列表中找到新 Session。</td></tr>
 </tbody></table>
 <p><b>回执的含义：</b>App 接收指令后，模型可能还在处理。刷新对话查看后续回答，审批仍在桌面处理。</p>
-<p>Session 是一条对话，runtime 是运行这条对话并调用工具的程序。手机给对话 B 发送「跑一下测试」，服务借对话 A 的 runtime 把这句指令转给 B。工具禁止发给调用者自己，只有 A 在运行时，手机暂时无法给 A 发送指令。</p>
+<p>Session 是一条对话，runtime 是运行这条对话并调用工具的程序。即使电脑只运行一个本地 Autopilot Session，手机也可以直接给它追加「跑一下测试」。空闲时启动新一轮，忙时向当前任务补充指令。发送结果不明确时服务不会自动重发。</p>
 </section>
 <section>
 <h2><span class="num">04</span>请求如何传递</h2>
@@ -114,7 +114,7 @@ footer{padding:0 0 36px}
 </ol>
 </section>
 </main>
-<footer>下载 <a href="https://github.com/richarddzh/ghcp-mobile/releases/latest/download/ghcp-mobile-relay.apk">ghcp-mobile-relay.apk</a>
+<footer>下载 <a href="https://github.com/richarddzh/ghcp-mobile/releases/download/v0.1.6/ghcp-mobile-relay.apk">ghcp-mobile-relay.apk · v0.1.6</a>
  · <a href="https://github.com/richarddzh/ghcp-mobile/blob/main/docs/design.md">技术设计与代码索引</a>
  · <a href="https://github.com/richarddzh/ghcp-mobile#readme">部署说明</a>
  · <a href="https://github.com/github/app">GitHub Copilot App</a></footer>

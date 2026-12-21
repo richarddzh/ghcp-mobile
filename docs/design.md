@@ -1,6 +1,6 @@
 # Copilot Mobile Relay 技术设计
 
-本文对应 [最新版](https://github.com/richarddzh/ghcp-mobile/releases/latest)。安装、配对和撤销步骤见[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
+本文对应 [v0.1.6](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.6)。安装、配对和撤销步骤见[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
 
 首次运行 `.\setup.ps1`，输入 Storage Account Resource ID。脚本通过 Azure CLI 查询订阅所属租户并校验 Blob endpoint，提示创建或复用单租户 Android public client，创建独立私有 container，安装 extension 并启动服务。脚本不分配 Azure 角色。旧版配置需通过 `.\setup.ps1 -Rotate` 更换。
 
@@ -14,7 +14,7 @@ Android 和电脑可以通过 Azure Blob Storage 双向传递指令和回执。�
 |---|---|---|
 | 浏览 Session | 按 Project 分组，同组内依据 `creator_session_id` 展示父子关系 | 列表不读取正文；缺少父节点时放在组的第一层 |
 | 查看对话 | 打开时获取最近一页，滚到顶部按最早消息 ID 加载上一页，手动刷新最新回答 | 仅读取本机可见 Session 的文本，暂不支持云端和远程历史 |
-| 发送指令 | 选择目标，电脑重新核对完整 ID，调用 `send_session_message` | 只有一个 runtime 时它自身只读；收到回执后，任务可能还在排队或等待审批 |
+| 发送指令 | 核对完整 ID，优先使用目标 Session 的 `session.send()` | 单个本地 runtime 即可继续 Autopilot；收到回执后，任务可能还在处理或等待审批 |
 | 新建 Session | 选择已配置的 Project，调用 `create_session` 并附带首条 prompt | 使用 `interactive`；不从手机指定本地路径、分支或审批策略 |
 
 ## 2. 架构选择
@@ -31,7 +31,7 @@ flowchart LR
 
 [github/app](https://github.com/github/app) 提供产品说明、安装包和更新记录。`setup` 安装用户级 extension。App 启动本地 runtime 时加载 extension，通过 `joinSession()` 加入当前 Session。各实例每次断开后等待 3 秒重连，只有 `start` 启动的单个前台服务访问 Azure。管道名由本机独立 key 派生，IPC 使用 AES-GCM，按连接随机值、方向和序号绑定请求及回复。手机拿不到本机 key。
 
-至少一个普通本地 App runtime 需要运行。列表取自首个成功响应的 runtime，受其可见范围限制。发送时排除目标自身，其余 runtime 可代为调用。只有列表查询可以在失败后切换入口；发送和新建不自动重试。退出 App 或所有 runtime 停止时服务暂停轮询。`tools.execute` 属于实验性接口，App 升级时应复查 tool 名称、参数和返回格式。
+至少一个普通本地 App runtime 需要运行。列表取自首个成功响应的 runtime，受其可见范围限制。extension 接入时报告是否支持 `session.send()`。目标支持直发或存在其他转发入口时，手机允许发送。只有列表查询可以在失败后切换入口；发送和新建不自动重试。退出 App 或所有 runtime 停止时服务暂停轮询。`tools.execute` 属于实验性接口，App 升级时应复查 tool 名称、参数和返回格式。
 
 首版面向一台电脑和一部手机，采用一个固定的 `inbox` 和按请求 ID 区分的 `replies`。相较于消息队列，单槽设计只需一个 container，代价是不能并发排队。手机在上一个请求未被取走时不能覆盖它。
 
@@ -42,8 +42,8 @@ flowchart LR
 1. 手机从列表保留目标的完整 ID，生成随机 UUID 和毫秒时间戳，将 `op=send`、`target`、`prompt`、`id`、`time` 编成 JSON。发送窗口显示的短 ID 只用于辨认。
 2. 手机使用配对 key 加密请求，通过 `If-None-Match: *` 创建 `inbox`。Azure 接受写入只代表请求已暂存。
 3. 电脑约每 3 秒读取一次 `inbox`，检查认证标签、UUID 和时间窗口。校验失败会按当前 ETag 删除无效请求，不调用 App。
-4. 电脑使用条件创建写入 `replies/<UUID>`，内容为 `pending`。只有成功创建记录的消费者可以调用 App。随后重新获取可见 Session 列表，确认目标仍然存在且不指向宿主。
-5. 电脑将完整 ID 和原始 prompt 传给 `send_session_message`。收到 tool 结果后，按 ETag 更新为 `ok` 或 `error`，再按原始 ETag 删除 `inbox`。
+4. 电脑使用条件创建写入 `replies/<UUID>`，内容为 `pending`。只有成功创建记录的消费者可以调用 App。随后由选定的入口重新获取可见 Session 列表，核对目标完整 ID。
+5. 目标已连接并支持直发时，调用 `session.send({ prompt, mode: 'immediate' })`。空闲时开始新一轮，忙时向当前任务追加指令。不传 `agentMode`，保留原有 Autopilot 等模式。只有发送前找不到直发入口时才由其他 Session 调用 `send_session_message`。直发失败或回执丢失时不再转发，避免重复执行。按 ETag 更新为 `ok` 或 `error`，再按原始 ETag 删除 `inbox`。
 6. 手机每 1.5 秒读取对应回执，最多 30 次。收到 `ok` 后显示桌面 tool 的返回文本。刷新对话查看后续回答，审批仍在桌面处理。
 
 ### 按需读取对话
@@ -93,13 +93,13 @@ Session 是一条对话，runtime 是运行它并调用工具的程序。`histor
 
 ## 7. 验证结果和上线条件
 
-本机 App 重新加载后发现用户级 extension，经 Windows named pipe 调用 `list_sessions_and_chats` 和 `list_repositories`，返回 7 个 Session、5 个 Project，其中 1 个只读。探测没有向这些 Session 发送指令，结束后已移除临时 extension。
+本机 App 重新加载后发现用户级 extension，经 Windows named pipe 调用 `list_sessions_and_chats` 和 `list_repositories`，返回 7 个 Session、5 个 Project。探测没有向这些 Session 发送指令，结束后已移除临时 extension。
 
 [自动化测试](../tests/relay.test.mjs) 覆盖多 runtime 路由与断线、列表字段过滤、并发与重复请求、创建参数、过期与篡改、Storage HTTP 状态，以及 Java 和 Node 双向加解密。[配置测试](../tests/setup.test.ps1) 模拟 Azure CLI，[登录测试](../tests/AzureLoginCheck.java) 模拟 token endpoint，覆盖 PKCE、state 和凭据刷新。Android APK 的最低版本是 API 26，目标版本是 API 35。
 
 **部署前仍需实机验收。** 使用专用测试 Project 和私有 container，手机关闭 Wi-Fi 后通过蜂窝网络完成以下检查：
 
-1. 扫码后重开客户端，确认无需再次配对；对照桌面列表，检查单入口和多入口时的只读状态。
+1. 扫码后重开客户端，确认无需再次配对；只保留一个本地 Autopilot Session，检查手机能否在任务进行中追加指令并保留模式。
 2. 向测试 Session 发送一条无副作用的指令，在桌面确认消息只出现一次且目标正确。
 3. 选择测试 Project 新建 Session，确认桌面出现一个新 Session，首条 prompt 正确，手机刷新后可见。
 4. 暂停桌面服务超过 5 分钟再恢复，确认过期指令未执行；登录过期后分别重新登录，确认无需扫码即可恢复通信。

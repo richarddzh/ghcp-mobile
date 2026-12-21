@@ -4,7 +4,7 @@
 
 用 Android 浏览 GitHub Copilot App 中的 Session 和 Chat，选择已有 Session 发送指令，或选择已配置的 Project 新建 Session 并发送首条指令。手机和电脑分别通过 HTTPS 访问同一个私有 Azure Blob container。电脑可以在 NAT 后，不需要公网 IP、端口转发或入站服务。
 
-**每台电脑安装一次，手机扫码一次。** Session 是一条对话，runtime 是在电脑上运行这条对话、调用工具的程序。至少打开一条普通本地对话，Windows 用户级 extension 会自动连接服务。手机给某条对话发指令时，需要借另一条对话的 runtime 转发。只有一个 runtime 时，对应的对话在手机上暂时只读。
+**每台电脑安装一次，手机扫码一次。** Windows 用户级 extension 自动接入服务。只打开一个本地 Session 也能在手机上查看并继续发指令。正在运行的 Autopilot 会在处理任务时接收补充指令，沿用原有模式和权限，无需打开第二条对话。
 
 已有 Azure 登录配对的用户：停止旧服务，在仓库根目录运行 `git pull --ff-only` 和 `node .\desktop\install.mjs update`，重启 Copilot App，再执行 `node .\desktop\install.mjs start`。覆盖安装新版 APK，无需重新扫码。
 
@@ -64,7 +64,7 @@ sequenceDiagram
     B-->>M: 加密回执
 ```
 
-- 每个请求包含随机 UUID、Unix 毫秒时间戳和 `op`。`list` 调用 `list_sessions_and_chats` 和 `list_repositories`；`send` 校验 `target` 后调用 `send_session_message`；`create` 校验 Project 后调用 `create_session`，使用 `interactive` kickoff。`prompt` 上限 8000 个 UTF-16 code units。手机不能指定任意 tool、工作目录或 shell 命令。发送给已有 Session 的指令继承其当前权限和模式，可能导致文件修改或其他操作。
+- 每个请求包含随机 UUID、Unix 毫秒时间戳和 `op`。`list` 调用 `list_sessions_and_chats` 和 `list_repositories`；`send` 校验 `target` 后优先由目标 extension 调用 `session.send()`，没有直连入口时才由其他 Session 调用 `send_session_message`；`create` 校验 Project 后调用 `create_session`，使用 `interactive` kickoff。`prompt` 上限 8000 个 UTF-16 code units。手机不能指定任意 tool、工作目录或 shell 命令。发送给已有 Session 的指令继承其当前权限和模式，可能导致文件修改或其他操作。
 - 安装器生成随机 256-bit key。双方使用 AES-GCM，格式为 12 字节 nonce、UTF-8 JSON 密文、16 字节 tag，AAD 为 `relay-v1:<blob path>`。Storage 仍可看到访问时间、大小和随机 ID。二维码不含 Azure token。能访问 container 且持有配对 key 的人可向 App 发送指令。
 - 每次只接受一个请求。电脑约每 3 秒轮询一次，空闲时每天约 28,800 次读取，按 Azure 费率计费。手机每 1.5 秒检查一次，最多 30 次。请求在 5 分钟窗口内有效，需同步两端时钟。离线时 inbox 被占用，恢复后服务会清掉过期或无法认证的请求。首条请求可能超时后才被执行。关闭手机界面不会撤回请求。
 - `replies/{id}` 同时作为去重记录。先写 `pending` 再调用 App，避免进程重启后重复提交同一 ID。若中途崩溃，可能没有执行，也可能执行后未回写；不会自动重发。看到超时、未确认或 `pending` 时先到桌面核对，再决定是否重新提交。建议为实际 container 的 `replies/` 配置超过 1 天自动删除的 Blob lifecycle rule。

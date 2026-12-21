@@ -71,7 +71,7 @@ export async function dispatch(session, { op, target, prompt }) {
     return {
       sessions: sessions.map(({ id, name, project_name, project_id, creator_session_id, type }) =>
         ({ id, name: name || id, group: project_name || type, project: project_id,
-          parent: creator_session_id, host: id === session.sessionId })),
+          parent: creator_session_id, host: id === session.sessionId && typeof session.send !== 'function' })),
       projects: projects.map(({ id, name }) => ({ id, name: name || id }))
     };
   }
@@ -81,8 +81,12 @@ export async function dispatch(session, { op, target, prompt }) {
   }
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000 || typeof target !== 'string')
     throw Error('Invalid prompt or target');
-  if (op === 'send' && target !== session.sessionId &&
-      (await list(session, 'list_sessions_and_chats')).some(row => row.id === target)) {
+  if (op === 'send' && (await list(session, 'list_sessions_and_chats')).some(row => row.id === target)) {
+    if (target === session.sessionId) {
+      const messageId = await session.send({ prompt, mode: 'immediate' });
+      if (!messageId) throw Error('Direct send unconfirmed');
+      return { receipt: '指令已提交到当前对话。点击刷新查看后续回答。' };
+    }
     return { receipt: await call(session, 'send_session_message', { session_id: target, message: prompt }) };
   }
   if (op === 'create' && (await list(session, 'list_repositories')).some(row => row.id === target)) {

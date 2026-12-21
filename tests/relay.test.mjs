@@ -14,7 +14,10 @@ function fixture() {
   const key = randomBytes(32);
   const files = new Map();
   const calls = [];
-  const session = { sessionId: 'host', rpc: { tools: { execute: async ({ name, arguments: args }) => {
+  const session = { sessionId: 'host', async send(options) {
+    calls.push(['direct', options]);
+    return randomUUID();
+  }, rpc: { tools: { execute: async ({ name, arguments: args }) => {
     calls.push([name, args]);
     const rows = name === 'list_repositories' ? [{ id: 'p', name: 'Example' }] :
       [{ id: 'host', path: 'private' }, { id: 'other', project_name: 'Example', project_id: 'p', creator_session_id: 'host' }];
@@ -37,7 +40,7 @@ function fixture() {
   return { calls, run, put, read, files, session, blob, key };
 }
 
-test('one bridge routes around the target and updates read-only status on disconnect', async t => {
+test('one live session accepts mobile steering, preferring direct delivery without duplicate fallback', async t => {
   const key = randomBytes(32);
   const path = process.platform === 'win32' ? pipeName(key) : join(tmpdir(), randomUUID());
   const bridge = await serve(path, key);
@@ -59,17 +62,23 @@ test('one bridge routes around the target and updates read-only status on discon
   const a = connect(first.session);
   await waitFor(1);
   const list = async () => (await bridge.execute({ op: 'list' })).sessions.map(s => s.host);
-  assert.deepEqual(await list(), [true, false]);
+  assert.deepEqual(await list(), [false, false]);
   const send = { op: 'send', target: 'host', prompt: 'hello' };
-  await assert.rejects(bridge.execute(send), /No eligible/);
+  assert.ok((await bridge.execute(send)).receipt);
+  assert.deepEqual(first.calls.at(-1), ['direct', { prompt: 'hello', mode: 'immediate' }]);
   const b = connect(second.session);
   await waitFor(2);
   assert.deepEqual(await list(), [false, false]);
   await bridge.execute(send);
-  assert.equal(second.calls.at(-1)[0], 'send_session_message');
+  assert.equal(first.calls.at(-1)[0], 'direct');
+  first.session.send = async () => { throw Error('Lost acknowledgement'); };
+  await assert.rejects(bridge.execute(send), /unavailable/);
+  assert.deepEqual(second.calls, []);
   sockets[0].destroy();
   await waitFor(1);
-  assert.deepEqual(await list(), [false, true]);
+  assert.deepEqual(await list(), [false, false]);
+  await bridge.execute(send);
+  assert.equal(second.calls.at(-1)[0], 'send_session_message');
   sockets[1].destroy();
   await Promise.all([a, b]);
 });
@@ -80,7 +89,7 @@ test('list projects and sessions without uploading local paths', async () => {
   await f.put({ id, time: Date.now(), op: 'list' });
   await f.run();
   const result = f.read(id);
-  assert.equal(result.sessions[0].host, true);
+  assert.equal(result.sessions[0].host, false);
   assert.equal(result.sessions[1].group, 'Example');
   assert.equal(result.sessions[1].project, 'p');
   assert.equal(result.sessions[1].parent, 'host');
@@ -98,7 +107,8 @@ test('history pages are lazy, stable across appends and exclude non-chat fields'
   const file = join(root, target, 'events.jsonl');
   const event = (type, data) => ({ id: randomUUID(), type, data });
   const rows = Array.from({ length: 13 }, (_, i) => event('user.message', {
-    content: i === 12 ? '对话'.repeat(15000) : String(i), transformedContent: 'private'
+    content: i === 12 ? '对话'.repeat(15000) : String(i), transformedContent: 'private',
+    delivery: i === 12 ? 'steering' : 'queued'
   }));
   rows.push(event('tool.execution_complete', { content: 'private' }),
     event('user.message', { delivery: 'memory', content: 'private' }),
@@ -155,8 +165,22 @@ test('create only in a configured project with interactive kickoff', async () =>
     project_id: 'p', kickoff: { prompt: 'review', mode: 'interactive' }, coordinate_with_creator: false
   }]);
   await assert.rejects(dispatch(f.session, { ...cmd, target: 'unknown' }));
-  await assert.rejects(dispatch(f.session, { ...cmd, op: 'send', target: 'host' }));
+  await assert.rejects(dispatch(f.session, { ...cmd, op: 'send', target: 'host', prompt: ' ' }));
   await assert.rejects(dispatch(f.session, { ...cmd, op: 'execute' }));
+});
+
+test('direct send requires visibility, ignores remote mode overrides and deduplicates replays', async () => {
+  const f = fixture();
+  const cmd = { op: 'send', id: randomUUID(), time: Date.now(), target: 'host', prompt: '继续\n测试', agentMode: 'shell' };
+  await f.put(cmd);
+  await f.run();
+  assert.equal(f.read(cmd.id).status, 'ok');
+  await f.put(cmd);
+  await f.run();
+  f.session.sessionId = 'hidden';
+  await assert.rejects(dispatch(f.session, { ...cmd, target: 'hidden' }), /Unsupported/);
+  assert.deepEqual(f.calls.filter(([name]) => name === 'direct'),
+    [['direct', { prompt: cmd.prompt, mode: 'immediate' }]]);
 });
 
 test('tampered or expired requests are discarded, failed calls never report success', async () => {

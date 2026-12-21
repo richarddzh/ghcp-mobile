@@ -38,6 +38,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newFixedThreadPool(2);
     private final Set<String> collapsed = new HashSet<>();
     private final Map<String,String> drafts = new HashMap<>();
+    private final Map<String,List<SessionTree.Outgoing>> outbox = new HashMap<>();
     private final List<JSONObject> messages = new ArrayList<>();
     private AtomicFile config, loginFile;
     private LocalData cache;
@@ -84,6 +85,9 @@ public final class MainActivity extends Activity {
     private int generation;
     private TextView feedback, chatIndicator;
     private LinearLayout content;
+    private FrameLayout stage;
+    private LinearLayout preferences;
+    private String parameter = "mode";
     private final android.util.LruCache<String,CharSequence> rendered = new android.util.LruCache<String,CharSequence>(512 * 1024) {
         @Override protected int sizeOf(String key, CharSequence text) { return 1 + text.length(); }
     };
@@ -229,6 +233,10 @@ public final class MainActivity extends Activity {
     }
 
     private <T> void execute(Callable<T> job, Consumer<T> done, boolean reading) {
+        execute(job, done, reading, () -> {});
+    }
+
+    private <T> void execute(Callable<T> job, Consumer<T> done, boolean reading, Runnable failed) {
         cancelRead();
         if (busy) return;
         busy = true;
@@ -253,6 +261,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isDestroyed() || ticket != generation) return;
                     finishJob();
+                    failed.run();
                     feedback.setText(e instanceof Relay.Notice ? e.getMessage() :
                             "操作失败，请检查本地存储、网络和桌面状态。重发前请核对。");
                     feedback.setVisibility(View.VISIBLE);
@@ -283,19 +292,29 @@ public final class MainActivity extends Activity {
                     i.getSystemWindowInsetRight(), i.getSystemWindowInsetBottom());
             return i;
         });
+        FrameLayout track = new FrameLayout(this);
+        track.setBackgroundColor(0xffe4ebf5);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
-        root.addView(progress, -1, dp(3));
-        feedback = text("", 14, MUTED);
-        feedback.setBackgroundColor(MIST);
+        progress.setPadding(0, 0, 0, 0);
+        track.addView(progress, -1, -1);
+        root.addView(track, -1, dp(2));
+        stage = new FrameLayout(this);
+        fill(root, stage);
+        content = box(false, SKY);
+        stage.addView(content, -1, -1);
+        feedback = text("", 12, PAPER);
+        feedback.setPadding(dp(12), dp(5), dp(12), dp(5));
+        feedback.setBackground(rounded(0xd1223046, 14));
+        feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         feedback.setVisibility(View.GONE);
         feedback.setOnClickListener(v -> {
             if (busy) cancelRead();
             else feedback.setVisibility(View.GONE);
         });
-        root.addView(feedback);
-        content = box(false, SKY);
-        fill(root, content);
+        FrameLayout.LayoutParams overlay = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        overlay.setMargins(dp(12), dp(52), dp(12), 0);
+        stage.addView(feedback, overlay);
         setContentView(root);
         config = new AtomicFile(new File(getNoBackupFilesDir(), "pairing.bin"));
         loginFile = new AtomicFile(new File(getNoBackupFilesDir(), "login.bin"));
@@ -373,15 +392,21 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private TextView row(String name, int depth, boolean active, Runnable action) {
-        TextView v = text(name, 16, active ? BLUE : INK);
+    private TextView row(int symbol, String name, int depth, boolean active, Runnable action) {
+        TextView v = text(name, symbol == R.drawable.session ? 15 : 16, active ? BLUE : INK);
         v.setGravity(Gravity.CENTER_VERTICAL);
         v.setMinHeight(dp(52));
         v.setMaxLines(2);
         v.setEllipsize(TextUtils.TruncateAt.END);
-        v.setPadding(dp(16 + Math.min(depth, 6) * 16), dp(10), dp(12), dp(10));
-        if (active) v.setBackground(rounded(SKY, 12));
-        else v.setBackgroundResource(android.R.drawable.list_selector_background);
+        v.setPadding(dp(12 + Math.min(depth, 5) * 12), dp(10), dp(8), dp(10));
+        v.setCompoundDrawablesWithIntrinsicBounds(symbol, 0, R.drawable.chevron, 0);
+        v.setCompoundDrawablePadding(dp(10));
+        android.graphics.drawable.Drawable arrow = v.getCompoundDrawables()[2].mutate();
+        arrow.setTint(active ? BLUE : 0xff8494aa);
+        v.setSelected(active);
+        if (active) v.setTypeface(Typeface.DEFAULT_BOLD);
+        v.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x33205ad2), rounded(active ? SKY : PAPER, 10), null));
         v.setOnClickListener(view -> { if (canNavigate()) action.run(); });
         return v;
     }
@@ -410,19 +435,20 @@ public final class MainActivity extends Activity {
         }
         panel.addView(header);
         nav = new ListView(this);
-        nav.setDivider(null);
+        nav.setDivider(new android.graphics.drawable.ColorDrawable(0xffe7edf5));
+        nav.setDividerHeight(dp(1));
         nav.setPadding(dp(6), dp(4), dp(6), dp(12));
         List<Supplier<View>> rows = new ArrayList<>();
         fill(panel, nav);
         if (settings || pc == null || wide) {
-            if (devices.length() == 0) rows.add(() -> row(settings ? "扫描电脑二维码" : "前往设置添加电脑", 0, true, () -> {
+            if (devices.length() == 0) rows.add(() -> row(R.drawable.scan, settings ? "扫描电脑二维码" : "前往设置添加电脑", 0, true, () -> {
                 if (settings) startActivityForResult(new Intent(this, ScanActivity.class), 2);
                 else { settings = true; draw(); }
             }));
             devices.keys().forEachRemaining(id -> {
                 JSONObject value = devices.optJSONObject(id).optJSONObject("pairing");
                 LinearLayout line = box(false, PAPER);
-                fill(line, row((wide && !settings ? id.equals(pc) ? "▾  " : "▸  " : "") + value.optString("machine"),
+                fill(line, row(R.drawable.computer, value.optString("machine"),
                         0, id.equals(pc), () -> {
                             if (settings) manage(id, value);
                             else if (id.equals(pc)) { reset(); draw(); }
@@ -447,7 +473,7 @@ public final class MainActivity extends Activity {
         if (groups.isEmpty()) rows.add(() -> text("暂无项目，可刷新目录", 14, MUTED));
         groups.forEach((id, group) -> {
             boolean open = id.equals(project);
-            if (wide || project == null) rows.add(() -> row((wide ? open ? "▾  " : "▸  " : "") + group.name + "  ·  " + group.count,
+            if (wide || project == null) rows.add(() -> row(R.drawable.project, group.name + "  ·  " + group.count,
                     wide ? 1 : 0, open, () -> {
                         remember();
                         if (!wide) navIndex = navY = 0;
@@ -480,14 +506,8 @@ public final class MainActivity extends Activity {
             toggle.setRotation(folded ? 0 : 90);
             line.addView(toggle);
         }
-        TextView name = text(item.optString("name"), 15, INK);
-        name.setMaxLines(2);
-        name.setEllipsize(TextUtils.TruncateAt.END);
-        name.setMinHeight(dp(48));
-        name.setGravity(Gravity.CENTER_VERTICAL);
-        name.setOnClickListener(v -> { if (canNavigate()) open(item, false); });
-        if (selected != null && id.equals(selected.optString("id"))) line.setBackground(rounded(SKY, 12));
-        fill(line, name);
+        fill(line, row(R.drawable.session, item.optString("name"), 0,
+                selected != null && id.equals(selected.optString("id")), () -> open(item, false)));
         return line;
     }
 
@@ -506,6 +526,13 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed() {
         cancelRead();
         if (busy) { notice("正在处理，请稍候"); return; }
+        if (preferences != null) {
+            stage.removeView(preferences);
+            preferences = null;
+            content.setVisibility(View.VISIBLE);
+            feedback.setVisibility(View.GONE);
+            return;
+        }
         remember();
         if (settings) settings = false;
         else if (selected != null) { selected = null; messages.clear(); }
@@ -582,13 +609,35 @@ public final class MainActivity extends Activity {
         thread.setDivider(null);
         thread.setPadding(dp(12), dp(8), dp(12), dp(8));
         thread.setSelector(android.R.color.transparent);
+        List<SessionTree.Outgoing> pending = outbox.computeIfAbsent(draftKey, ignored -> new ArrayList<>());
         thread.setAdapter(new BaseAdapter() {
-            public int getCount() { return messages.size() + (more ? 1 : 0); }
-            public Object getItem(int i) { return more && i == 0 ? null : messages.get(i - (more ? 1 : 0)); }
+            public int getCount() { return messages.size() + pending.size() + (more ? 1 : 0); }
+            public Object getItem(int i) {
+                int index = i - (more ? 1 : 0);
+                if (index < 0) return null;
+                return index < messages.size() ? messages.get(index) : pending.get(index - messages.size());
+            }
             public long getItemId(int i) { return i; }
-            public int getViewTypeCount() { return 2; }
-            public int getItemViewType(int i) { return more && i == 0 ? 1 : 0; }
+            public int getViewTypeCount() { return 3; }
+            public int getItemViewType(int i) {
+                if (more && i == 0) return 1;
+                return i >= getCount() - pending.size() ? 2 : 0;
+            }
             public View getView(int i, View old, ViewGroup parent) {
+                if (getItemViewType(i) == 2) {
+                    SessionTree.Outgoing item = (SessionTree.Outgoing) getItem(i);
+                    LinearLayout line = box(true, MIST);
+                    line.setGravity(Gravity.END);
+                    line.setPadding(dp(32), dp(5), 0, 0);
+                    TextView body = text(item.prompt, 16, INK);
+                    body.setMaxWidth(dp(640));
+                    body.setBackground(rounded(SKY, 18));
+                    line.addView(body, -2, -2);
+                    TextView status = text(item.status, 12, MUTED);
+                    status.setPadding(0, dp(3), dp(8), dp(5));
+                    line.addView(status, -2, -2);
+                    return line;
+                }
                 JSONObject message = (JSONObject) getItem(i);
                 if (message != null) return bubble(message, (LinearLayout) old);
                 TextView earlier = text("加载更早的消息", 14, BLUE);
@@ -774,6 +823,10 @@ public final class MainActivity extends Activity {
     }
 
     private void history(boolean older, boolean refresh) {
+        history(older, refresh, 0);
+    }
+
+    private void history(boolean older, boolean refresh, int retries) {
         if (busy || creating || (older && !more)) return;
         String target = selected.optString("id");
         String before = older ? messages.get(0).optString("id") : null;
@@ -791,7 +844,8 @@ public final class MainActivity extends Activity {
             JSONArray items = page.optJSONArray("messages");
             boolean hasMore = page.optBoolean("more");
             int start = older ? 0 : SessionTree.overlap(messages, items, hasMore);
-            if (!older && SessionTree.unchanged(messages, items, start) && (start > 0 || more == hasMore)) {
+            List<SessionTree.Outgoing> pending = outbox.get(draftKey);
+            if (!older && pending.isEmpty() && SessionTree.unchanged(messages, items, start) && (start > 0 || more == hasMore)) {
                 if (messages.isEmpty()) notice("暂无消息");
                 return;
             }
@@ -803,6 +857,7 @@ public final class MainActivity extends Activity {
                     last != null && last.getBottom() <= thread.getHeight() + dp(16));
             int previous = thread.getCount();
             if (!older) {
+                SessionTree.Outgoing.reconcile(pending, items);
                 if (start > 0) hasMore = more;
                 messages.subList(start, messages.size()).clear();
             }
@@ -812,13 +867,27 @@ public final class MainActivity extends Activity {
             if (older) thread.setSelectionFromTop(first + thread.getCount() - previous, y);
             else if (follow) bottom();
             else thread.setSelectionFromTop(first, y);
+            if (retries > 0 && !pending.isEmpty()) {
+                int ticket = generation;
+                ListView list = thread;
+                list.postDelayed(() -> {
+                    if (foreground && ticket == generation && thread == list && preferences == null && !busy)
+                        history(false, true, retries - 1);
+                }, 2500);
+            }
         });
     }
 
     private void send() {
         String prompt = input.getText().toString();
         if (prompt.trim().isEmpty()) { input.setError("请输入指令"); return; }
-        run(() -> {
+        List<SessionTree.Outgoing> pending = outbox.get(draftKey);
+        SessionTree.Outgoing outgoing = new SessionTree.Outgoing(prompt, messages);
+        pending.add(outgoing);
+        ((BaseAdapter) thread.getAdapter()).notifyDataSetChanged();
+        bottom();
+        input.setText("");
+        execute(() -> {
             JSONObject cmd = new JSONObject().put("op", creating ? "create" : "send")
                     .put("target", selected.getString("id")).put("prompt", prompt);
             if (creating && options != null) cmd.put("preferences", new JSONObject()
@@ -826,14 +895,28 @@ public final class MainActivity extends Activity {
                     .put("model", options.optString("model")).put("effort", options.optString("effort")));
             return relay.execute(cmd).getString("receipt");
         }, receipt -> {
-            if (input.getText().toString().equals(prompt)) input.setText("");
-            notice(receipt);
-            if (creating) { onBackPressed(); directory(true); }
-            else history(false, true);
+            outgoing.status = "已提交 · 等待同步";
+            if (creating) {
+                pending.remove(outgoing);
+                notice(receipt);
+                onBackPressed();
+                directory(true);
+            } else {
+                ((BaseAdapter) thread.getAdapter()).notifyDataSetChanged();
+                history(false, true, 2);
+            }
+        }, false, () -> {
+            if (input.length() == 0) {
+                pending.remove(outgoing);
+                input.setText(prompt);
+                input.setSelection(input.length());
+            } else outgoing.status = "未确认 · 请核对后再发送";
+            ((BaseAdapter) thread.getAdapter()).notifyDataSetChanged();
         });
     }
 
     private void parameters(boolean refresh) {
+        if (!refresh) parameter = "mode";
         if (!refresh && options != null) { choices(); return; }
         String target = selected.optString("id");
         String op = creating ? "catalog" : "options";
@@ -843,39 +926,91 @@ public final class MainActivity extends Activity {
             JSONObject result = client.execute(new JSONObject().put("op", op).put("target", target));
             if (!result.has("models")) throw new Relay.Notice("请在电脑上打开目标 Session 并更新服务。");
             return result;
-        }), result -> { options = result; choices(); });
+        }), result -> {
+            if (creating && options != null) {
+                try { options.put("models", result.getJSONArray("models")); }
+                catch (org.json.JSONException e) { notice("无法更新模型列表"); return; }
+            } else options = result;
+            choices();
+        });
     }
 
     private void choices() {
-        String[] fields = {"model", "effort", "mode"};
-        String[] labels = {"模型", "推理级别", "模式"};
-        String[] menu = {labels[0] + " · " + options.optString("model", "默认"),
-                labels[1] + " · " + options.optString("effort", "默认"),
-                labels[2] + " · " + options.optString("mode", "interactive"), "刷新可用选项"};
-        new AlertDialog.Builder(this).setItems(menu, (d, i) -> {
-            if (i == 3) { parameters(true); return; }
-            List<String> names = new ArrayList<>(), values = new ArrayList<>();
-            JSONArray models = options.optJSONArray("models");
-            if (i == 2) {
-                values.addAll(Arrays.asList("interactive", "plan", "autopilot"));
-                names.addAll(values);
-            } else for (int j = 0; j < models.length(); j++) {
-                JSONObject m = models.optJSONObject(j);
-                if (i == 0) {
-                    names.add(m.optString("name"));
-                    values.add(m.optString("id"));
-                } else if (m.optString("id").equals(options.optString("model"))) {
-                    JSONArray efforts = m.optJSONArray("efforts");
-                    for (int k = 0; k < efforts.length(); k++) {
-                        names.add(efforts.optString(k));
-                        values.add(efforts.optString(k));
-                    }
+        if (preferences == null) {
+            if (input != null) {
+                getSystemService(android.view.inputmethod.InputMethodManager.class)
+                        .hideSoftInputFromWindow(input.getWindowToken(), 0);
+                input.clearFocus();
+            }
+            preferences = box(true, MIST);
+            stage.addView(preferences, 1, new FrameLayout.LayoutParams(-1, -1));
+            content.setVisibility(View.INVISIBLE);
+        }
+        preferences.removeAllViews();
+        LinearLayout header = bar("对话设置 · " + selected.optString("name"), true);
+        header.addView(icon(R.drawable.refresh, "刷新可用选项", () -> parameters(true)));
+        preferences.addView(header);
+        LinearLayout tabs = box(false, PAPER);
+        String[] fields = {"mode", "model", "effort"};
+        String[] labels = {"模式", "模型", "推理级别"};
+        for (int i = 0; i < fields.length; i++) {
+            String field = fields[i];
+            boolean active = field.equals(parameter);
+            TextView tab = text(labels[i], 15, active ? BLUE : MUTED);
+            tab.setGravity(Gravity.CENTER);
+            tab.setMinHeight(dp(48));
+            tab.setPadding(dp(4), 0, dp(4), 0);
+            tab.setSelected(active);
+            if (active) {
+                tab.setBackground(rounded(SKY, 12));
+                tab.setTypeface(Typeface.DEFAULT_BOLD);
+            }
+            tab.setOnClickListener(v -> {
+                if (canNavigate()) { parameter = field; choices(); }
+            });
+            fill(tabs, tab);
+        }
+        preferences.addView(tabs);
+        preferences.addView(text(creating ? "新建时应用所选参数" : "选择后直接应用到当前 Session", 13, MUTED));
+        List<String> names = new ArrayList<>(), values = new ArrayList<>();
+        JSONArray models = options.optJSONArray("models");
+        if ("mode".equals(parameter)) {
+            values.addAll(Arrays.asList("interactive", "plan", "autopilot"));
+            names.addAll(Arrays.asList("Interactive · 交互", "Plan · 规划", "Autopilot · 自主执行"));
+        } else for (int i = 0; i < models.length(); i++) {
+            JSONObject model = models.optJSONObject(i);
+            if ("model".equals(parameter)) {
+                names.add(model.optString("name"));
+                values.add(model.optString("id"));
+            } else if (model.optString("id").equals(options.optString("model"))) {
+                JSONArray efforts = model.optJSONArray("efforts");
+                for (int j = 0; efforts != null && j < efforts.length(); j++) {
+                    names.add(efforts.optString(j));
+                    values.add(efforts.optString(j));
                 }
             }
-            if (values.isEmpty()) { notice("无可用选项，请选择支持推理的模型。"); return; }
-            new AlertDialog.Builder(this).setTitle(labels[i]).setItems(names.toArray(new String[0]),
-                    (dialog, index) -> change(fields[i], values.get(index))).show();
-        }).show();
+        }
+        if (values.isEmpty()) {
+            preferences.addView(text("effort".equals(parameter) ? "请先选择支持推理级别的模型。" : "暂无可用模型，请刷新。", 15, MUTED));
+            return;
+        }
+        int current = values.indexOf(options.optString(parameter, "mode".equals(parameter) ? "interactive" : ""));
+        if (current < 0) preferences.addView(text("当前：默认或不可用", 14, MUTED));
+        ListView list = new ListView(this);
+        list.setBackgroundColor(PAPER);
+        list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+        list.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_single_choice, names));
+        if (current >= 0) {
+            list.setItemChecked(current, true);
+            list.setSelection(current);
+        }
+        list.setOnItemClickListener((parent, v, index, id) -> {
+            list.clearChoices();
+            if (current >= 0) list.setItemChecked(current, true);
+            list.invalidateViews();
+            if (index != current && canNavigate()) change(parameter, values.get(index));
+        });
+        fill(preferences, list);
     }
 
     private void change(String field, String value) {
@@ -915,6 +1050,7 @@ public final class MainActivity extends Activity {
                             rendered.evictAll();
                             if (id.equals(pc)) reset();
                             drafts.keySet().removeIf(key -> key.startsWith(id + ":"));
+                            outbox.keySet().removeIf(key -> key.startsWith(id + ":"));
                             draw();
                         })).setNegativeButton("取消", null).show()).show();
     }

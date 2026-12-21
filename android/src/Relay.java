@@ -47,8 +47,12 @@ final class Relay {
         }
     }
 
-    static final class Notice extends IOException {
+    static class Notice extends IOException {
         Notice(String message) { super(message); }
+    }
+
+    private static final class InboxBusy extends Notice {
+        InboxBusy() { super("上一条请求仍在 inbox，请检查桌面连接，稍后再试。"); }
     }
 
     private byte[] request(String path, byte[] upload) throws Exception {
@@ -73,7 +77,7 @@ final class Relay {
             }
             int code = conn.getResponseCode();
             if (code == 404 && upload == null && "BlobNotFound".equals(conn.getHeaderField("x-ms-error-code"))) return null;
-            if (code == 409 || code == 412) throw new Notice("上一条请求仍在 inbox，请检查桌面连接，稍后再试。");
+            if (code == 409 || code == 412) throw new InboxBusy();
             if (code == 401) {
                 login.invalidate();
                 throw new Notice("Azure 登录失效，请重新登录。重发前请核对桌面状态。");
@@ -168,7 +172,17 @@ final class Relay {
     JSONObject execute(JSONObject command) throws Exception {
         String id = UUID.randomUUID().toString();
         command.put("id", id).put("time", System.currentTimeMillis());
-        request("inbox", Envelope.encrypt(key, "inbox", command.toString().getBytes(StandardCharsets.UTF_8)));
+        byte[] envelope = Envelope.encrypt(key, "inbox", command.toString().getBytes(StandardCharsets.UTF_8));
+        // The preceding receipt can become visible just before the relay deletes its inbox.
+        for (int attempt = 0; ; attempt++) {
+            try {
+                request("inbox", envelope);
+                break;
+            } catch (InboxBusy e) {
+                if (attempt >= 2 || !"history".equals(command.optString("op"))) throw e;
+                Thread.sleep(1500);
+            }
+        }
         String path = "replies/" + id;
         for (int attempt = 0; attempt < 30; attempt++) {
             Thread.sleep(1500);

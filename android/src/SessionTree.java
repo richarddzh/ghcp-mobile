@@ -5,6 +5,34 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class SessionTree {
+    static final class Outgoing {
+        final String prompt;
+        final Set<String> known = new HashSet<>();
+        String status = "发送中…";
+
+        Outgoing(String prompt, List<JSONObject> messages) {
+            this.prompt = prompt;
+            for (int i = messages.size() - 1; i >= Math.max(0, messages.size() - 12); i--)
+                known.add(messages.get(i).optString("id"));
+        }
+
+        static void reconcile(List<Outgoing> pending, JSONArray page) {
+            for (int i = 0; i < page.length() && !pending.isEmpty(); i++) {
+                JSONObject message = page.optJSONObject(i);
+                if (!"user".equals(message.optString("role"))) continue;
+                String id = message.optString("id");
+                boolean matched = false;
+                for (Iterator<Outgoing> it = pending.iterator(); it.hasNext();) {
+                    Outgoing item = it.next();
+                    if (item.known.add(id) && !matched && item.prompt.equals(message.optString("text"))) {
+                        it.remove();
+                        matched = true;
+                    }
+                }
+            }
+        }
+    }
+
     static int overlap(List<JSONObject> loaded, JSONArray latest, boolean hasMore) {
         if (hasMore && latest.length() > 0) {
             String first = latest.optJSONObject(0).optString("id");

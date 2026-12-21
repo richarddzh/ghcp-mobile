@@ -35,10 +35,10 @@ footer{padding-bottom:30px;color:#546277;font-size:14px}
 <body>
 <header><div>
 <small>COPILOT MOBILE RELAY &nbsp; / &nbsp; WINDOWS + ANDROID</small>
-<h1>安装与配置指南 · v0.1.7</h1>
+<h1>安装与配置指南 · v0.1.8</h1>
 <p>在 Windows 上运行 GitHub Copilot App，用 Android 浏览 Session、发送指令或新建 Session。两端通过同一个 Azure Blob container 收发加密消息，电脑无需公网 IP 或开放端口。</p>
-<a href="https://github.com/richarddzh/ghcp-mobile/releases/download/v0.1.7/ghcp-mobile-relay.apk">下载 Android APK · v0.1.7</a>
-<a href="https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.7">v0.1.7 校验文件</a>
+<a href="https://github.com/richarddzh/ghcp-mobile/releases/download/v0.1.8/ghcp-mobile-relay.apk">下载 Android APK · v0.1.8</a>
+<a href="https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.8">v0.1.8 校验文件</a>
 <a href="https://github.com/richarddzh/ghcp-mobile/releases/latest">最新 Release</a>
 <a href="requirements.html">功能与 UI 需求</a>
 <a href="https://github.com/richarddzh/ghcp-mobile">源代码</a>
@@ -106,7 +106,7 @@ Set-Location .\ghcp-mobile</code></pre>
 <section id="phone">
 <h2>05　安装 APK 与配对</h2>
 <ol>
-<li>打开 <a href="https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.7">GitHub Release v0.1.7</a>，从同一版本的 Assets 下载 <code>ghcp-mobile-relay.apk</code> 和 <code>ghcp-mobile-relay.apk.sha256</code>。可在 Windows 下载目录中运行下面的校验命令。</li>
+<li>打开 <a href="https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.8">GitHub Release v0.1.8</a>，从同一版本的 Assets 下载 <code>ghcp-mobile-relay.apk</code> 和 <code>ghcp-mobile-relay.apk.sha256</code>。可在 Windows 下载目录中运行下面的校验命令。</li>
 <li>在手机打开 APK，按 Android 提示允许安装，安装后可关闭该权限。以前安装过 debug 包时，需先卸载。</li>
 <li>首次使用第 04 步显示的二维码。若需再次显示，另开 Windows Terminal，在仓库根目录运行：<pre><code>node .\desktop\install.mjs qr</code></pre>若首次窗口过窄导致服务没启动，放大窗口后用 <code>node .\desktop\install.mjs start --pair</code>。</li>
 <li>看到 Connected runtimes 后，打开 Copilot Relay，点电脑列表右上角的齿轮，进入设置，点扫码图标。允许相机权限，扫码后核对电脑名、container、Tenant 和 Client ID，点击「登录 Azure」。在系统浏览器选择有权限的账号，确认应用名称和访问权限，完成登录后返回客户端。</li>
@@ -125,14 +125,14 @@ if ((Get-FileHash $apk -Algorithm SHA256).Hash -ne $expected) {
 <section id="check">
 <h2>06　验证连接</h2>
 <p><b>电脑状态：</b>点电脑名或对话标题旁的圆点查看详情。绿色表示收到近期心跳且 Copilot 已接入；点「检测响应」收到成功回执才确认 App 此刻能响应。橙色表示服务在运行但还没有接入 Copilot。红色表示心跳超过 90 秒或检测失败。灰色表示缺少心跳或手机无法读取，请检查电脑服务版本、两端时间、网络和 Azure 权限。检测不发送聊天消息。</p>
-<p><b>刷新期间：</b>可以继续阅读、打字、返回或切换对话。点击「正在读取」可以取消本次等待。已经写入 Storage 的请求仍可能由电脑处理；如果提示上一条请求尚未取走，稍后再试。</p>
+<p><b>刷新期间：</b>顶部固定的 2 dp 细条开始流动，不挤动列表和输入框。等待超过 1 秒时出现半透明小字提示，点击「正在读取」可取消等待。可以继续阅读、打字、返回或切换对话。已经写入 Storage 的请求仍可能由电脑处理。</p>
 <ol>
-<li>手机切换到蜂窝网络，选择电脑 → Project → Session。点击箭头展开子对话。窗口宽度达到 720 dp 时，左侧显示目录树，右侧显示对话。顶部只显示当前名称和操作图标，长按图标可查看说明。</li>
-<li>只打开一个本地测试 Session，确认服务显示 <code>Connected runtimes: 1</code>。在手机上打开同一条对话，在底部输入「只回复 OK，不修改文件」，点上箭头发送。收到回执后点右上角刷新图标查看回答，检查指令是否只出现一次。</li>
+<li>手机切换到蜂窝网络，依次点选电脑（显示器）、Project（文件夹）、Session（气泡）。点名称进入对话，点展开按钮查看子对话。窗口宽度达到 720 dp 时，左侧显示目录树，右侧显示对话。长按操作图标可查看说明。</li>
+<li>只打开一个本地测试 Session，确认服务显示 <code>Connected runtimes: 1</code>。在手机上打开同一条对话，在底部输入「只回复 OK，不修改文件」，点上箭头发送。检查自己的消息立即出现，自动刷新后只显示一次。如果回答尚未生成，稍后点右上角刷新图标查看。</li>
 <li>进入测试 Project，点顶部的加号新建 Session。输入首条指令并发送，收到回执后目录更新。</li>
 </ol>
-<p><b>缓存与刷新：</b>目录不传正文。首次打开对话加载最近最多 12 条消息，向上滚到顶部加载更早的消息。目录、历史页、模型选项和文件预览保存在手机的加密缓存中（合计 32 MiB）。重新打开时命中缓存就直接显示，不检查电脑是否有更新。点对应页面的刷新图标获取变化；发送后自动读取一次最新页。电脑还在生成回答时，稍后再点刷新。缓存被系统或容量限制清理后才需要重新下载。云端、远程或电脑上缺少本地记录的对话可能列出但无法查看历史。</p>
-<p><b>聊天参数：</b>点输入框左侧的滑杆图标选择模型、推理级别和模式（interactive、plan、autopilot）。新建默认 interactive。已有 Session 需要在电脑上打开并接入新版 extension 才能修改；选择后直接影响桌面 Session。切换模型可能排队或需要桌面确认。电脑上改过设置后，在菜单点「刷新可用选项」。审批仍在桌面进行。</p>
+<p><b>缓存与刷新：</b>目录不传正文。首次打开对话加载最近最多 12 条消息，向上滚到顶部加载更早的消息。目录、历史页、模型选项和文件预览保存在手机的加密缓存中（合计 32 MiB）。重新打开时命中缓存就直接显示。发送后立即出现自己的气泡，收到回执后自动读取最新页。如果桌面记录尚未同步，最多再补读两次，不会重发指令。稍后生成的回答可点刷新查看。云端、远程或电脑上缺少本地记录的对话可能列出但无法查看历史。</p>
+<p><b>聊天参数：</b>点输入框左侧的滑杆图标进入「对话设置」。切换「模式」「模型」「推理级别」标签，圆点标识当前选择。模式支持 interactive、plan、autopilot，新建默认 interactive。已有 Session 需要在电脑上打开并接入新版 extension 才能修改；选择后直接影响桌面 Session。切换模型可能排队或需要桌面确认。电脑上改过设置后，点对话设置页右上角刷新图标。审批仍在桌面进行。</p>
 <p><b>文件预览：</b>点 Copilot 回复中的本地 Markdown 链接，如 <code>[报告](report.html)</code>。电脑只读取该 Session 的 <code>files</code> 目录和记录的工作目录内的普通文件。支持 UTF-8 文本和常见源码、PNG/JPEG/GIF/WebP 图片及静态 HTML，单文件最大 3 MiB。网页禁用脚本、外部网络和本地资源访问，建议生成内嵌样式和图片的单文件 HTML。预览页可单独刷新。不要在对话中链接含凭据或其他敏感信息的文件。</p>
 <p><b>继续电脑上的 Autopilot 任务：</b>只需保留原来的本地对话。比如电脑正在修复登录问题，手机可以在这条对话里追加「也检查一下登录过期的情况」。指令直接交给这条对话，保留原来的模式和权限。正在执行的命令不会因此被强制停止。若仍显示只读，请按下一节更新电脑服务和 extension，重启桌面 App，再返回手机刷新列表。</p>
 </section>

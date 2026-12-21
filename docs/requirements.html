@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>功能与 UI 需求 · Copilot Mobile Relay · v0.1.7</title>
+<title>功能与 UI 需求 · Copilot Mobile Relay · v0.1.8</title>
 <style>
 body{max-width:50rem;margin:auto;padding:1.25rem;font:16px/1.75 system-ui,sans-serif;color:#202f43;overflow-wrap:anywhere}
 nav,footer{display:flex;flex-wrap:wrap;gap:.4rem 1rem}
@@ -18,7 +18,7 @@ li{margin:.6rem 0}ol{padding-left:1.5rem}
 <header>
 <nav><a href="index.html">安装指南</a><a href="report.html">实现报告</a><a href="https://github.com/richarddzh/ghcp-mobile/blob/main/docs/design.md">技术设计</a></nav>
 <h1>功能与 UI 需求</h1>
-<p>Copilot Mobile Relay · 需求基线 v0.1.7 · Android 客户端与 Windows 电脑服务</p>
+<p>Copilot Mobile Relay · 需求基线 v0.1.8 · Android 客户端与 Windows 电脑服务</p>
 <p>用户在电脑上的 GitHub Copilot App 中开始工作，离开电脑后，用手机找到同一条对话，查看进展、打开生成的文件、追加指令或开始新任务。电脑可以在 NAT 后面，手机可以使用蜂窝网络。</p>
 <aside>以下编号用于跟踪需求和验收。版本号标明整理需求时对应的版本。实际支持范围见<a href="#limits">当前边界</a>，验收清单不代表已完成真机验证。</aside>
 <p>Project 指桌面 App 中的项目。Session 指一条有独立上下文的对话。runtime 指在电脑上运行这条对话、调用工具的程序。手机用户只需选择电脑、Project 和 Session。</p>
@@ -76,6 +76,14 @@ li{margin:.6rem 0}ol{padding-left:1.5rem}
 <dd>电脑列表和当前对话用小型状态标记，点按可读文字说明并检测响应。加载、空列表、不可用、超时和登录失败分别提示，给出可采取的操作。查看缓存不应被连接检测阻塞。</dd>
 <dt>UI07 · 刷新期间保持可操作</dt>
 <dd>刷新时保留已显示的内容，不用全屏等待框或全局锁阻止交互。网络请求、缓存读写和新消息的 Markdown 解析在后台执行。等待期间仍能滚动、输入、返回、切换电脑或 Session。离开页面后，旧请求的结果和错误不能覆盖新页面。刷新失败保留草稿和已有内容。</dd>
+<dt>UI08 · 列表可点击性</dt>
+<dd>电脑、Project、Session 分别用显示器、文件夹、对话气泡图标。列表行有分隔线、进入箭头、按压反馈和选中高亮。展开子项和进入对话是独立操作。</dd>
+<dt>UI09 · 刷新提示不改变布局</dt>
+<dd>固定预留一条细线，空闲时静止，加载时流动。较慢的操作使用小字号、半透明悬浮提示，结束后消失。提示显隐时，标题、列表和输入框不应上下跳动。</dd>
+<dt>UI10 · 发送后立即看到消息</dt>
+<dd>发送即显示本人的气泡及发送状态。已有 Session 收到回执后自动刷新，桌面历史尚未更新时保留气泡，匹配成功后只显示一份。自动补读不得重发指令。发送未确认时保留输入内容，不覆盖新草稿。</dd>
+<dt>UI11 · 独立的对话设置页</dt>
+<dd>模式、模型和推理级别分为三个标签，使用带选中标记的单选列表。可刷新可用选项，切换标签能看到当前值，返回对话保留草稿和阅读位置。</dd>
 </dl>
 <h2 id="delivery">交付与版本</h2>
 <dl>
@@ -84,7 +92,7 @@ li{margin:.6rem 0}ol{padding-left:1.5rem}
 <dt>D02 · 中文文档</dt>
 <dd>仓库保留需求文档、技术设计和 HTML 设计实现报告。GitHub Pages 标注适用版本，提供对应下载链接及完整的电脑安装、Azure 配置、启动、扫码、验证、升级、停用和故障排查步骤。</dd>
 </dl>
-<h2 id="limits">v0.1.7 当前边界</h2>
+<h2 id="limits">v0.1.8 当前边界</h2>
 <ul>
 <li>目录受桌面 App 接口可见范围限制。历史读取依赖电脑上的本地记录，云端或远程 Session 可能只能列出。已有 Session 修改参数需要目标 runtime 接入。审批保留在桌面。</li>
 <li>当前以 720 dp 可用宽度切换双栏；历史每页最多 12 条；手机加密缓存合计 32 MiB，可被清理。缓存命中时，查看电脑上的新回复需刷新。</li>
@@ -99,6 +107,7 @@ li{margin:.6rem 0}ol{padding-left:1.5rem}
 <li><b>缓存与预览（F11–F13）：</b>打开超过两页的对话，观察 Storage 请求。向上滚动前不读旧页；打开三类文件后断网重开，已缓存内容仍可读。恢复网络后刷新，未变的正文和文件不重复上传。</li>
 <li><b>状态辨认（F05、UI06）：</b>分别停止电脑服务、仅退出 Copilot、断开手机网络，再恢复并主动检测。核对各状态文案，确认对话未新增消息、未触发历史刷新。</li>
 <li><b>慢网刷新（UI07）：</b>延迟返回目录和对话请求。在等待期间滚动、编辑草稿、返回并打开另一个已缓存的 Session。核对操作即时生效，旧结果晚到或失败都不改变新对话，返回后草稿仍在。宽屏刷新左栏时右侧输入焦点不变。</li>
+<li><b>列表与反馈（UI08–UI11）：</b>逐级点击带图标的列表行，区分展开和进入。刷新前后核对标题与输入框坐标。连续发送两次相同文本，延迟写入桌面历史，确认最终只有两条本人消息。进入设置页切换三个标签，检查单选标记、刷新和返回后的草稿。</li>
 <li><b>版本一致性（D01–D02）：</b>从 Pages 进入对应 Release，核对版本号、APK 名称和校验值，并按指南从空配置完成安装。</li>
 </ol>
 </main>

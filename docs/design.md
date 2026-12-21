@@ -1,6 +1,6 @@
 # Copilot Mobile Relay 技术设计
 
-本文对应 [v0.1.7](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.7)。参见[功能与 UI 需求及验收清单](https://richarddzh.github.io/ghcp-mobile/requirements.html)和[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
+本文对应 [v0.1.8](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.8)。参见[功能与 UI 需求及验收清单](https://richarddzh.github.io/ghcp-mobile/requirements.html)和[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
 
 首次运行 `.\setup.ps1`，输入 Storage Account Resource ID。脚本通过 Azure CLI 查询订阅所属租户并校验 Blob endpoint，提示创建或复用单租户 Android public client，创建独立私有 container，安装 extension 并启动服务。脚本不分配 Azure 角色。旧版配置需通过 `.\setup.ps1 -Rotate` 更换。
 
@@ -47,7 +47,7 @@ flowchart LR
 3. 电脑约每 3 秒读取一次 `inbox`，检查认证标签、UUID 和时间窗口。校验失败会按当前 ETag 删除无效请求，不调用 App。
 4. 电脑使用条件创建写入 `replies/<UUID>`，内容为 `pending`。只有成功创建记录的消费者可以调用 App。随后由选定的入口重新获取可见 Session 列表，核对目标完整 ID。
 5. 目标已连接并支持直发时，调用 `session.send({ prompt, mode: 'immediate' })`。空闲时开始新一轮，忙时向当前任务追加指令。不传 `agentMode`，保留原有 Autopilot 等模式。只有发送前找不到直发入口时才由其他 Session 调用 `send_session_message`。直发失败或回执丢失时不再转发，避免重复执行。按 ETag 更新为 `ok` 或 `error`，再按原始 ETag 删除 `inbox`。
-6. 手机每 1.5 秒读取对应回执，最多 30 次。收到 `ok` 后显示桌面 tool 的返回文本。刷新对话查看后续回答，审批仍在桌面处理。
+6. 手机每 1.5 秒读取对应回执，最多 30 次。发送时立即显示本地气泡，收到 `ok` 后自动读取最新页。若历史写入延迟，间隔 2.5 秒最多补读两次，只读历史，不重发指令。按 Session、用户角色、文本和新增消息 ID 逐条匹配，已出现过的 ID 不重复抵消待同步气泡。待同步状态仅保存在客户端内存。审批仍在桌面处理。
 
 ### 按需读取对话
 

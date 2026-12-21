@@ -58,6 +58,21 @@ public final class AzureLoginCheck {
     }
 
     public static void main(String[] args) throws Exception {
+        JSONObject old = new JSONObject().put("id", "old").put("role", "user").put("text", "again");
+        List<SessionTree.Outgoing> pendingMessages = new ArrayList<>();
+        for (int i = 0; i < 2; i++)
+            pendingMessages.add(new SessionTree.Outgoing("again", Collections.singletonList(old)));
+        JSONArray history = new JSONArray().put(old).put(new JSONObject().put("role", "assistant")
+                .put("id", "reply").put("text", "again"));
+        SessionTree.Outgoing.reconcile(pendingMessages, history);
+        assert pendingMessages.size() == 2;
+        history.put(new JSONObject(old.toString()).put("id", "first"));
+        SessionTree.Outgoing.reconcile(pendingMessages, history);
+        SessionTree.Outgoing.reconcile(pendingMessages, history);
+        assert pendingMessages.size() == 1;
+        history.put(new JSONObject(old.toString()).put("id", "second"));
+        SessionTree.Outgoing.reconcile(pendingMessages, history);
+        assert pendingMessages.isEmpty();
         JSONObject health = new JSONObject().put("time", 100000).put("connected", true);
         assert Relay.Health.from(null, 100000) == Relay.Health.UNKNOWN;
         assert Relay.Health.from(health, 110000) == Relay.Health.READY;

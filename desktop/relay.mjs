@@ -17,15 +17,23 @@ export function open(key, path, bytes) {
   return JSON.parse(Buffer.concat([cipher.update(bytes.subarray(12, -16)), cipher.final()]).toString());
 }
 
-export function storage(url, request = fetch) {
-  if (!/^https:\/\/[a-z0-9]{3,24}\.blob\.core\.windows\.net\/[a-z0-9-]{3,63}\?/.test(url)
-      || url.includes('#')) throw Error('Invalid container SAS');
+export function storage(url, credential, request = fetch) {
+  if (!/^https:\/\/[a-z0-9]{3,24}\.blob\.core\.windows\.net\/[a-z0-9-]{3,63}$/.test(url))
+    throw Error('Expected a plain Azure Blob container URL without query parameters');
   const endpoint = new URL(url);
-  if (!endpoint.searchParams.get('sig')) throw Error('Missing SAS signature');
+  let access;
   return async (method, path, body, conditions = {}) => {
+    if (!access || access.expiresOnTimestamp <= Date.now() + 120000) {
+      try {
+        access = await credential.getToken('https://storage.azure.com/.default');
+      } catch (cause) {
+        throw Error('Storage login failed. Run az login in the configured tenant.', { cause });
+      }
+    }
     const target = new URL(endpoint);
     target.pathname += '/' + path;
-    const headers = { 'x-ms-version': '2023-11-03', ...conditions };
+    const headers = { 'x-ms-version': '2023-11-03', 'x-ms-date': new Date().toUTCString(),
+      ...conditions, Authorization: `Bearer ${access.token}` };
     if (method === 'PUT') headers['x-ms-blob-type'] = 'BlockBlob';
     if (method === 'GET') headers.Range = 'bytes=0-65536';
     const res = await request(target, { method, headers, body, redirect: 'error', signal: AbortSignal.timeout(15000) });
@@ -34,6 +42,7 @@ export function storage(url, request = fetch) {
       await res.body?.cancel();
       return null;
     }
+    if (res.status === 401) access = undefined;
     if (!res.ok) throw Error(`Storage ${method}: HTTP ${res.status}`);
     return { etag: res.headers.get('etag'), data: Buffer.from(await res.arrayBuffer()) };
   };

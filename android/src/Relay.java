@@ -11,22 +11,20 @@ import org.json.JSONObject;
 
 final class Relay {
     final String machine;
-    private final String container, sas;
+    final String container;
+    final AzureLogin login;
     private final SecretKeySpec key;
 
-    Relay(byte[] config, boolean scanned) throws Exception {
-        if (config.length > 16384) throw new Notice("配对信息过长");
-        JSONObject json = new JSONObject(new String(config, StandardCharsets.UTF_8));
-        if ((scanned || json.has("version")) && !Integer.valueOf(1).equals(json.opt("version")))
-            throw new Notice("不支持的配对版本");
+    Relay(JSONObject json) throws Exception {
+        if (!Integer.valueOf(2).equals(json.opt("version")) || json.length() != 6)
+            throw new Notice("请升级电脑端并重新扫描 Azure 登录版二维码。");
         String url = json.getString("url");
-        if (!url.matches("https://[a-z0-9]{3,24}\\.blob\\.core\\.windows\\.net/[a-z0-9-]{3,63}\\?[^#\\s]+"))
+        if (!url.matches("https://[a-z0-9]{3,24}\\.blob\\.core\\.windows\\.net/[a-z0-9-]{3,63}"))
             throw new IOException("Invalid container");
-        int split = url.indexOf('?');
-        container = url.substring(0, split);
-        machine = json.optString("machine", new URL(container).getHost());
+        container = url;
+        machine = json.getString("machine");
         if (machine.trim().isEmpty() || machine.length() > 255) throw new IOException("Invalid machine");
-        sas = url.substring(split);
+        login = new AzureLogin(json.getString("tenantId"), json.getString("clientId"));
         byte[] bytes = Base64.getDecoder().decode(json.getString("key"));
         if (bytes.length != 32) throw new IOException("Invalid key");
         key = new SecretKeySpec(bytes, "AES");
@@ -49,14 +47,17 @@ final class Relay {
         Notice(String message) { super(message); }
     }
 
-    private byte[] request(String path, byte[] upload) throws IOException {
-        HttpsURLConnection conn = (HttpsURLConnection) new URL(container + "/" + path + sas).openConnection();
+    private byte[] request(String path, byte[] upload) throws Exception {
+        HttpsURLConnection conn = (HttpsURLConnection) new URL(container + "/" + path).openConnection();
         try {
             conn.setInstanceFollowRedirects(false);
             conn.setUseCaches(false);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setRequestProperty("x-ms-version", "2023-11-03");
+            conn.setRequestProperty("Authorization", login.bearer());
+            conn.setRequestProperty("x-ms-date", java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME
+                    .format(java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC)));
             if (upload != null) {
                 conn.setRequestMethod("PUT");
                 conn.setDoOutput(true);
@@ -68,7 +69,11 @@ final class Relay {
             int code = conn.getResponseCode();
             if (code == 404 && upload == null && "BlobNotFound".equals(conn.getHeaderField("x-ms-error-code"))) return null;
             if (code == 409 || code == 412) throw new Notice("上一条请求仍在 inbox，请检查桌面连接，稍后再试。");
-            if (code == 403) throw new Notice("Storage 拒绝访问，请检查 SAS 权限及有效期。");
+            if (code == 401) {
+                login.invalidate();
+                throw new Notice("Azure 登录失效，请重新登录。重发前请核对桌面状态。");
+            }
+            if (code == 403) throw new Notice("Storage 拒绝访问，请检查 Azure 账号的 Blob 数据权限和网络策略。");
             if (code != (upload == null ? 200 : 201)) throw new Notice("Storage HTTP " + code);
             return upload == null ? read(conn.getInputStream(), 4194304) : null;
         } finally { conn.disconnect(); }

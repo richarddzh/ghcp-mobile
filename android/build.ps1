@@ -22,7 +22,16 @@ try {
     if ((Get-FileHash $zxing).Hash -ne '8D8064C1636FDAEF7189DD9055C7D59950A8940A12F2293956446EC3C109FD82') {
         throw 'ZXing checksum mismatch'
     }
-    Run javac -encoding UTF-8 --release 8 -cp "$Platform;$zxing" -d $classes src\MainActivity.java src\Relay.java src\Envelope.java src\ScanActivity.java
+    Run javac -encoding UTF-8 --release 8 -cp "$Platform;$zxing" -d $classes src\MainActivity.java src\Relay.java src\Envelope.java src\ScanActivity.java src\AzureLogin.java
+    $json = 'build\json-20240303.jar'
+    if (!(Test-Path $json)) {
+        Invoke-WebRequest 'https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar' -OutFile $json
+    }
+    if ((Get-FileHash $json).Hash -ne '3CF6CD6892E32E2B4C1C39E0F52F5248A2F5B37646FDFBB79A66B46B618414ED') {
+        throw 'Test JSON library checksum mismatch'
+    }
+    Run javac -encoding UTF-8 --release 8 -cp "$classes;$json" -d build\tests ..\tests\AzureLoginCheck.java
+    Run java -ea -cp "build\tests;$classes;$json" dev.mobile.relay.AzureLoginCheck
     Run jar cf build\app.jar -C $classes .
     Run "$Tools\d8.bat" --min-api 26 --lib $Platform --output build build\app.jar $zxing
     $manifest = 'AndroidManifest.xml'

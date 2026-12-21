@@ -5,6 +5,7 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { storage, poll } from './relay.mjs';
 import { pipeName, serve } from './bridge.mjs';
+import { AzureCliCredential } from '@azure/identity';
 
 const root = join(homedir(), '.copilot');
 const dir = join(root, 'extensions', 'mobile-relay');
@@ -12,16 +13,17 @@ const configPath = join(root, 'mobile-relay', 'config.json');
 const localKey = join(dir, 'bridge.key');
 const action = process.argv[2];
 
+function connect({ version, url, tenantId, clientId }) {
+  const guid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+  if (version !== 2 || !guid.test(tenantId) || !guid.test(clientId))
+    throw Error('Run setup (rotate for existing installations) with container URL, tenant ID and Android client ID');
+  return storage(url, new AzureCliCredential({ tenantId }));
+}
+
 async function install() {
-  const desktop = process.env.RELAY_DESKTOP;
-  const mobile = process.env.RELAY_PHONE;
-  storage(desktop);
-  storage(mobile);
-  const pc = new URL(desktop);
-  const phone = new URL(mobile);
-  if (pc.origin + pc.pathname !== phone.origin + phone.pathname ||
-      phone.searchParams.get('sp') !== 'rc' || pc.searchParams.get('sp') !== 'rcwd' ||
-      [pc, phone].some(u => u.searchParams.get('sr') !== 'c')) throw Error('Expected matching container SAS: rcwd / rc');
+  const [url, tenantId, clientId] = process.argv.slice(3);
+  const config = { version: 2, machine: hostname(), key: randomBytes(32).toString('base64'), url, tenantId, clientId };
+  await connect(config)('GET', 'inbox');
   await mkdir(join(root, 'mobile-relay'), { recursive: true, mode: 0o700 });
   await mkdir(dir, { recursive: true, mode: 0o700 });
   try {
@@ -32,9 +34,8 @@ async function install() {
   for (const file of ['relay.mjs', 'bridge.mjs', 'extension.mjs']) {
     await copyFile(new URL(file, import.meta.url), join(dir, file));
   }
-  const config = { machine: hostname(), key: randomBytes(32).toString('base64'), desktop, mobile };
   await writeFile(configPath, JSON.stringify(config), { flag: action === 'rotate' ? 'w' : 'wx', mode: 0o600 });
-  console.log('Installed. Restart Copilot App, then run: node desktop\\install.mjs start');
+  console.log('Installed. Restart Copilot App to load the extension.');
 }
 
 function renderQr(QRCode, payload) {
@@ -50,26 +51,28 @@ function renderQr(QRCode, payload) {
     }
     lines.push(`\x1b[30;47m${line}\x1b[0m`);
   }
-  if (process.stdout.columns <= size + 8) throw Error(`Widen terminal to ${size + 9} columns or more`);
+  if (process.stdout.columns <= size + 8)
+    throw Error(`Widen terminal to ${size + 9} columns or more, then run node desktop\\install.mjs start --pair`);
   return lines.join('\n');
 }
 
 async function main() {
   if (action === 'setup' || action === 'rotate') return install();
   if (!['start', 'qr'].includes(action)) throw Error('Usage: node desktop\\install.mjs setup|start|qr|rotate');
-  const { machine, key, desktop, mobile } = JSON.parse(await readFile(configPath, 'utf8'));
+  const { version, machine, key, url, tenantId, clientId } = JSON.parse(await readFile(configPath, 'utf8'));
+  const pairing = { version, machine, key, url, tenantId, clientId };
+  const blob = connect(pairing);
   const bytes = Buffer.from(key, 'base64');
   if (bytes.length !== 32) throw Error('Invalid pairing key');
-  if (action === 'qr') {
+  if (action === 'qr' || process.argv[3] === '--pair') {
     const { default: QRCode } = await import('qrcode');
-    const payload = JSON.stringify({ version: 1, machine, key, url: mobile });
+    const payload = JSON.stringify(pairing);
     console.log('Private pairing QR - do not share or record. Machine:', machine);
     console.log(renderQr(QRCode, payload));
-    return;
+    if (action === 'qr') return;
   }
   const ipc = await readFile(localKey);
   if (ipc.length !== 32) throw Error('Invalid local bridge key');
-  const blob = storage(desktop);
   const bridge = await serve(pipeName(ipc), ipc);
   console.log('Relay started:', machine, '- Ctrl+C to stop');
   let delay = 3000;

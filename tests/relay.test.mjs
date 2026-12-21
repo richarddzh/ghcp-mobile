@@ -125,17 +125,25 @@ test('tampered or expired requests are discarded, failed calls never report succ
   assert.equal(f.read(cmd.id).status, 'error');
 });
 
-test('Storage preserves signed query and handles missing blobs, conflicts and authorization errors', async () => {
-  const url = 'https://example.blob.core.windows.net/mobile?sp=rc&sig=a%2Bb%3D';
-  const codes = [404, 412, 403];
-  const blob = storage(url, async (target, options) => {
-    assert.equal(target.href, url.replace('mobile?', 'mobile/inbox?'));
+test('Storage rejects signed URLs, caches Azure login and renews after 401', async () => {
+  const url = 'https://example.blob.core.windows.net/mobile';
+  assert.throws(() => storage(url + '?sig=test'), /plain Azure/);
+  const codes = [404, 412, 401, 403];
+  let calls = 0;
+  const credential = { async getToken(scope) {
+    assert.equal(scope, 'https://storage.azure.com/.default');
+    return { token: `test-${++calls}`, expiresOnTimestamp: Date.now() + 3600000 };
+  } };
+  const blob = storage(url, credential, async (target, options) => {
+    assert.equal(target.href, url + '/inbox');
+    assert.equal(options.headers.Authorization, codes.length === 1 ? 'Bearer test-2' : 'Bearer test-1');
     assert.equal(options.redirect, 'error');
     if (options.method === 'PUT') assert.equal(options.headers['If-None-Match'], '*');
     return new Response(null, { status: codes.shift(), headers: { 'x-ms-error-code': 'BlobNotFound' } });
   });
   assert.equal(await blob('GET', 'inbox'), null);
   assert.equal(await blob('PUT', 'inbox', Buffer.alloc(0), { 'If-None-Match': '*' }), null);
+  await assert.rejects(blob('GET', 'inbox'), /401/);
   await assert.rejects(blob('GET', 'inbox'), /403/);
 });
 

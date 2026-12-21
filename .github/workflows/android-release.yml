@@ -34,7 +34,9 @@ jobs:
         run: |
           & "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" "platforms;android-35" "build-tools;35.0.0"
       - name: Test relay and Android encryption
-        run: node --test tests\relay.test.mjs
+        run: |
+          .\tests\setup.test.ps1
+          node --test tests\relay.test.mjs
       - name: Build and verify signed APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

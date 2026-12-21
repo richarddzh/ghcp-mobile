@@ -26,7 +26,7 @@
 node .\desktop\install.mjs start
 ```
 
-如需再次显示二维码，在另一个终端的仓库根目录执行 `node .\desktop\install.mjs qr`。手机首次获取列表后用 Android Keystore 加密保存配置和 refresh token。
+如需再次显示二维码，在另一个终端的仓库根目录执行 `node .\desktop\install.mjs qr`。首次 Azure 登录成功后手机用 Android Keystore 加密保存配置和 refresh token，再获取 Session 列表。若已显示「已配对」但列表超时，确认电脑显示 `Connected runtimes` 后点击「刷新」，无需重新扫码。
 
 ## 2. 构建和配对 Android
 

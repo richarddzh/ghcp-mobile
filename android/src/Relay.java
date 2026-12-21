@@ -79,6 +79,18 @@ final class Relay {
         } finally { conn.disconnect(); }
     }
 
+    JSONObject savePairing(boolean switching, AzureLogin.Store store) throws Exception {
+        // Only replacing a working pairing requires a live reply from the new PC.
+        JSONObject first = null;
+        if (switching) {
+            first = execute(new JSONObject().put("op", "list"));
+            first.getJSONArray("sessions");
+            first.getJSONArray("projects");
+        }
+        login.persist(store);
+        return first;
+    }
+
     JSONObject execute(JSONObject command) throws Exception {
         String id = UUID.randomUUID().toString();
         command.put("id", id).put("time", System.currentTimeMillis());
@@ -95,6 +107,8 @@ final class Relay {
                 default: throw new Notice("桌面未确认操作，请在 App 中核对后再试。");
             }
         }
+        if ("list".equals(command.getString("op")))
+            throw new Notice("电脑未及时返回列表。请确认服务显示 Connected runtimes，再点击「刷新」。");
         throw new Notice("超时。桌面仍可能在 5 分钟内接收请求，请先核对再重发。");
     }
 }

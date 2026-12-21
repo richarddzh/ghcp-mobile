@@ -17,7 +17,7 @@ final class AzureLogin {
     private static final String GUID = "(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
     private final String endpoint, client;
     private String verifier, state, access, refresh;
-    private long expires;
+    private long expires, loginDeadline;
     interface Store { void save(String refresh) throws Exception; }
     private Store store;
 
@@ -49,14 +49,30 @@ final class AzureLogin {
     String authorize() throws Exception {
         state = random();
         verifier = random();
+        loginDeadline = System.currentTimeMillis() + 15 * 60_000L;
         String challenge = encode(MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
         return endpoint + "authorize?" + form("client_id", client, "response_type", "code",
                 "redirect_uri", REDIRECT, "scope", SCOPE, "state", state, "prompt", "select_account",
                 "code_challenge_method", "S256", "code_challenge", challenge);
     }
 
+    JSONObject pendingLogin() throws Exception {
+        return new JSONObject().put("state", state).put("verifier", verifier).put("deadline", loginDeadline);
+    }
+
+    void resumeLogin(JSONObject saved, String returnedState) throws Exception {
+        if (!saved.getString("state").equals(returnedState))
+            throw new Relay.Notice("登录回调与当前配对不匹配，请返回最近打开的登录页面。");
+        if (saved.getLong("deadline") <= System.currentTimeMillis())
+            throw new Relay.Notice("登录已超时，请重新发起 Azure 登录。");
+        state = returnedState;
+        verifier = saved.getString("verifier");
+        loginDeadline = saved.getLong("deadline");
+    }
+
     void complete(String returnedState, String code) throws Exception {
-        if (state == null || !state.equals(returnedState) || code == null || code.isEmpty())
+        if (state == null || !state.equals(returnedState) || loginDeadline <= System.currentTimeMillis()
+                || code == null || code.isEmpty())
             throw new Relay.Notice("Azure 登录未完成，请检查应用注册及授权后重试。");
         state = null;
         exchange(form("grant_type", "authorization_code", "code", code,

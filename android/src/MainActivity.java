@@ -34,9 +34,8 @@ public final class MainActivity extends Activity {
     private ProgressBar progress;
     private Relay relay;
     private JSONArray projects = new JSONArray();
-    private AtomicFile config;
-    private JSONObject pairing, pendingPairing;
-    private Relay pending;
+    private AtomicFile config, loginFile;
+    private JSONObject pairing;
     private boolean busy;
 
     private int dp(int size) { return Math.round(size * getResources().getDisplayMetrics().density); }
@@ -77,7 +76,8 @@ public final class MainActivity extends Activity {
         page.addView(machine);
         LinearLayout actions = new LinearLayout(this);
         connect = button("配对电脑", v -> {
-            pending = null;
+            loginFile.delete();
+            machine.setText(relay == null ? "尚未配对电脑" : "已配对 · " + relay.machine);
             if (pairing == null) startActivityForResult(new Intent(this, ScanActivity.class), 2);
             else new AlertDialog.Builder(this).setTitle("配对电脑")
                     .setItems(new String[]{"重新登录 Azure", "扫描电脑二维码", "移除本机配对和登录"}, (dialog, index) -> {
@@ -113,8 +113,9 @@ public final class MainActivity extends Activity {
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(page);
         config = new AtomicFile(new File(getNoBackupFilesDir(), "pairing.bin"));
+        loginFile = new AtomicFile(new File(getNoBackupFilesDir(), "login.bin"));
         if (Intent.ACTION_VIEW.equals(getIntent().getAction()))
-            update(false, "登录已中断，请重新扫码登录。");
+            finishLogin(getIntent());
         else if (config.getBaseFile().exists()) load();
         else update(false, "点击「配对电脑」扫码并登录 Azure。");
     }
@@ -147,43 +148,76 @@ public final class MainActivity extends Activity {
     }
 
     private void signIn(JSONObject value) {
+        String url;
         try {
-            pending = new Relay(value);
-            pendingPairing = value;
+            Relay candidate = new Relay(value);
+            url = candidate.login.authorize();
+            boolean switching = pairing != null && !pairing.getString("key").equals(value.getString("key"));
+            save(loginFile, "login", candidate.login.pendingLogin().put("pairing", value).put("switching", switching));
+            machine.setText("等待 Azure 登录 · " + candidate.machine);
             update(false, "请在浏览器登录 Azure。若已取消，请重新点击「配对电脑」。");
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(pending.login.authorize())));
         } catch (Exception e) {
-            pending = null;
+            update(false, "无法安全保存登录请求，请检查手机存储空间和系统密钥库。");
+            return;
+        }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (android.content.ActivityNotFoundException e) {
+            loginFile.delete();
+            machine.setText(relay == null ? "尚未配对电脑" : "已配对 · " + relay.machine);
             update(false, "无法打开 Azure 登录，请检查系统浏览器。");
         }
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (Intent.ACTION_VIEW.equals(intent.getAction()) && !busy) finishLogin(intent);
+    }
+
+    private void finishLogin(Intent intent) {
         Uri uri = intent.getData();
-        if (pending == null || uri == null || !uri.isHierarchical() ||
-                !AzureLogin.REDIRECT.equals(uri.buildUpon().clearQuery().fragment(null).build().toString())) return;
-        Relay next = pending;
-        JSONObject value = pendingPairing;
-        pending = null;
-        update(true, "正在验证 Azure 登录和电脑连接…");
+        setIntent(new Intent(this, MainActivity.class));
+        if (uri == null || !uri.isHierarchical() || !"dev.mobile.relay".equals(uri.getScheme())
+                || !"auth".equals(uri.getEncodedAuthority()) || !("".equals(uri.getPath()) || "/".equals(uri.getPath()))
+                || !loginFile.getBaseFile().exists()) {
+            if (relay == null && config.getBaseFile().exists()) load();
+            else update(false, "没有匹配的登录请求，请重新发起 Azure 登录。");
+            return;
+        }
+        machine.setText("正在验证 Azure 登录…");
+        update(true, "正在处理浏览器返回的登录结果…");
         worker.execute(() -> {
+            String failure = "无法读取登录请求，请重新发起 Azure 登录。";
             try {
+                JSONObject saved = read(loginFile, "login");
+                JSONObject value = saved.getJSONObject("pairing");
+                Relay next = new Relay(value);
+                next.login.resumeLogin(saved, uri.getQueryParameter("state"));
+                loginFile.delete();
+                failure = "Azure 登录请求失败，请检查网络并重新登录。";
                 next.login.complete(uri.getQueryParameter("state"), uri.getQueryParameter("code"));
-                JSONObject first = next.execute(new JSONObject().put("op", "list"));
-                JSONArray sessions = first.getJSONArray("sessions");
-                JSONArray available = first.getJSONArray("projects");
-                next.login.persist(store(value));
+                boolean switching = saved.getBoolean("switching");
+                if (switching) {
+                    failure = "新电脑连接失败，已保留原配对。";
+                    runOnUiThread(() -> machine.setText("正在验证新电脑 · " + next.machine));
+                } else {
+                    failure = "Azure 已登录，但无法保存配对，请检查手机存储空间和系统密钥库。";
+                }
+                JSONObject result = next.savePairing(switching, store(value));
+                runOnUiThread(() -> connected(value, next, result));
+            } catch (Exception e) {
+                String message = e instanceof Relay.Notice ? e.getMessage() : failure;
                 runOnUiThread(() -> {
                     if (isDestroyed()) return;
-                    pairing = value;
-                    relay = next;
-                    machine.setText("电脑 · " + next.machine);
-                    render(sessions, available);
+                    if (relay == null && config.getBaseFile().exists()) {
+                        load();
+                        new AlertDialog.Builder(this).setTitle("未更改原配对").setMessage(message)
+                                .setPositiveButton("关闭", null).show();
+                    } else {
+                        machine.setText(relay == null ? "配对未完成" : "已配对 · " + relay.machine);
+                        update(false, message);
+                    }
                 });
-            } catch (Exception e) {
-                String message = e instanceof Relay.Notice ? e.getMessage() : "登录或配对失败，请检查网络和电脑服务。";
-                runOnUiThread(() -> update(false, message));
             }
         });
     }
@@ -199,27 +233,42 @@ public final class MainActivity extends Activity {
     }
 
     private AzureLogin.Store store(JSONObject value) {
-        return token -> {
-            byte[] bytes = new JSONObject().put("pairing", value).put("refresh", token)
-                    .toString().getBytes(StandardCharsets.UTF_8);
-            byte[] encrypted = Envelope.encrypt(deviceKey(), "device", bytes);
-            FileOutputStream out = config.startWrite();
-            try {
-                out.write(encrypted);
-                config.finishWrite(out);
-            } catch (java.io.IOException e) {
-                config.failWrite(out);
-                throw e;
-            }
-        };
+        return token -> save(config, "device", new JSONObject().put("pairing", value).put("refresh", token));
+    }
+
+    private void save(AtomicFile file, String purpose, JSONObject value) throws Exception {
+        byte[] encrypted = Envelope.encrypt(deviceKey(), purpose, value.toString().getBytes(StandardCharsets.UTF_8));
+        FileOutputStream out = file.startWrite();
+        try {
+            out.write(encrypted);
+            file.finishWrite(out);
+        } catch (java.io.IOException e) {
+            file.failWrite(out);
+            throw e;
+        }
+    }
+
+    private JSONObject read(AtomicFile file, String purpose) throws Exception {
+        byte[] bytes = Envelope.decrypt(deviceKey(), purpose, file.readFully());
+        return new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+    }
+
+    private void connected(JSONObject value, Relay next, JSONObject result) {
+        if (isDestroyed()) return;
+        pairing = value;
+        relay = next;
+        machine.setText("已配对 · " + next.machine);
+        rows.removeAllViews();
+        projects = new JSONArray();
+        if (result == null) submit("list", null, null);
+        else render(result.optJSONArray("sessions"), result.optJSONArray("projects"));
     }
 
     private void load() {
         update(true, "正在读取配对信息…");
         worker.execute(() -> {
             try {
-                byte[] bytes = Envelope.decrypt(deviceKey(), "device", config.readFully());
-                JSONObject saved = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+                JSONObject saved = read(config, "device");
                 if (!saved.has("pairing")) {
                     config.delete();
                     throw new Relay.Notice("旧配对已停用，请升级电脑服务后重新扫码登录 Azure。");
@@ -227,15 +276,7 @@ public final class MainActivity extends Activity {
                 JSONObject value = saved.getJSONObject("pairing");
                 Relay next = new Relay(value);
                 next.login.restore(saved.getString("refresh"), store(value));
-                runOnUiThread(() -> {
-                    if (isDestroyed()) return;
-                    pairing = value;
-                    relay = next;
-                    machine.setText("电脑 · " + next.machine);
-                    rows.removeAllViews();
-                    projects = new JSONArray();
-                    submit("list", null, null);
-                });
+                runOnUiThread(() -> connected(value, next, null));
             } catch (Exception e) {
                 String message = e instanceof Relay.Notice ? e.getMessage() : "配对失败，请检查二维码、桌面服务和网络。";
                 runOnUiThread(() -> update(false, message));
@@ -276,8 +317,7 @@ public final class MainActivity extends Activity {
     }
 
     private void submit(String op, String target, String prompt) {
-        pending = null;
-        update(true, "正在等待桌面 App 回执…");
+        update(true, op.equals("list") ? "正在获取 Session 列表，等待电脑响应…" : "正在等待桌面 App 回执…");
         worker.execute(() -> {
             try {
                 JSONObject result = relay.execute(new JSONObject().put("op", op).put("target", target).put("prompt", prompt));

@@ -1,6 +1,6 @@
 # Copilot Mobile Relay 技术设计
 
-本文对应 [v0.1.3](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.3)。安装、配对和撤销步骤见[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
+本文对应 [v0.1.4](https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.4)。安装、配对和撤销步骤见[安装指南](https://richarddzh.github.io/ghcp-mobile/)。
 
 首次运行 `.\setup.ps1`，输入 Storage Account Resource ID。脚本通过 Azure CLI 查询订阅所属租户并校验 Blob endpoint，提示创建或复用单租户 Android public client，创建独立私有 container，安装 extension 并启动服务。脚本不分配 Azure 角色。旧版配置需通过 `.\setup.ps1 -Rotate` 更换。
 
@@ -53,7 +53,7 @@ flowchart LR
 |---|---|
 | Storage 访问 | 电脑通过 `AzureCliCredential` 获取 Storage access token。Android 使用系统浏览器、Authorization Code + PKCE 和 `dev.mobile.relay://auth` 回调，请求 Azure Storage `user_impersonation` 和 `offline_access`。双方通过 HTTPS Bearer token 访问 Blob，实际权限由登录用户的 Azure RBAC 决定。 |
 | 数据内容 | 安装器生成 32 字节随机 key。AES-256-GCM 使用 12 字节随机 nonce 和 16 字节 tag，AAD 绑定协议版本与 Blob 路径。Storage 仍可观察访问时间、长度和请求 ID。 |
-| 设备配对 | `%USERPROFILE%\.copilot\mobile-relay\config.json` 依赖本机文件权限。二维码包含版本号、电脑名、无查询参数的 container URL、Tenant ID、Client ID 和配对 key，不含 Azure token。手机成功获取列表后才用 Android Keystore 保护的密钥加密保存配置和 refresh token，替换上一台电脑。 |
+| 设备配对 | `%USERPROFILE%\.copilot\mobile-relay\config.json` 依赖本机文件权限。二维码包含版本号、电脑名、无查询参数的 container URL、Tenant ID、Client ID 和配对 key，不含 Azure token。手机加密暂存登录请求，回调时校验 state 和 15 分钟有效期，可在进程重建后恢复。首次登录成功即用 Android Keystore 保护的密钥加密保存配置和 refresh token，再获取列表。切换电脑时先验证新电脑的列表再替换原配置。 |
 | 操作权限 | 电脑只分派 `list`、`send`、`create`。没有任意 RPC、shell 或远程批准接口。但 prompt 可以触发目标 Session 已获授权的操作，配对文件应按远程控制凭据保护。 |
 
 登录过期可单独重新登录，无需更换配对 key。手机丢失时先停止服务，再撤销访问并轮换 key。删除本机配置无法使已复制的凭据失效。对于公司代码，还需确认组织允许将这些加密数据放入选定的 Storage account。

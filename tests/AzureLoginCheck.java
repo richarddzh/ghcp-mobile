@@ -69,10 +69,21 @@ public final class AzureLoginCheck {
         challenge = query.get("code_challenge");
         assert "S256".equals(query.get("code_challenge_method"));
         assert "dev.mobile.relay://auth".equals(query.get("redirect_uri"));
+        JSONObject pending = new JSONObject(login.pendingLogin().toString());
+        Relay recreated = new Relay(pairing);
+        login = recreated.login;
+        try { login.resumeLogin(pending, "wrong"); throw new AssertionError(); }
+        catch (Relay.Notice expected) { assert exchanges == 0; }
+        try { login.resumeLogin(new JSONObject(pending.toString()).put("deadline", 1), query.get("state")); throw new AssertionError(); }
+        catch (Relay.Notice expected) { assert exchanges == 0; }
+        login.resumeLogin(pending, query.get("state"));
         try { login.complete("wrong", "a+b="); throw new AssertionError(); }
         catch (Relay.Notice expected) { assert exchanges == 0; }
         login.complete(query.get("state"), "a+b=");
-        login.persist(token -> saved = token);
+        try { login.complete(query.get("state"), "a+b="); throw new AssertionError(); }
+        catch (Relay.Notice expected) { assert exchanges == 1; }
+        JSONObject first = recreated.savePairing(false, token -> saved = token);
+        assert first == null && "refresh1".equals(saved);
         assert "Bearer access1".equals(login.bearer());
         AzureLogin restarted = new Relay(pairing).login;
         restarted.restore(saved, token -> saved = token);

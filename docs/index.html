@@ -108,7 +108,7 @@ Set-Location .\ghcp-mobile</code></pre>
 <li>在手机打开 APK，按 Android 提示允许安装，安装后可关闭该权限。以前安装过 debug 包时，需先卸载。</li>
 <li>首次使用第 04 步显示的二维码。若需再次显示，另开 Windows Terminal，在仓库根目录运行：<pre><code>node .\desktop\install.mjs qr</code></pre>若首次窗口过窄导致服务没启动，放大窗口后用 <code>node .\desktop\install.mjs start --pair</code>。</li>
 <li>看到 Connected runtimes 后，打开 Copilot Relay，点击「配对电脑」，允许相机权限并扫码。核对电脑名、container、Tenant 和 Client ID，点击「登录 Azure」。在系统浏览器选择有权限的账号，确认应用名称和访问权限，完成登录后返回客户端。</li>
-<li>首次获取 Session 列表后，手机用 Android Keystore 加密保存配置和 refresh token。重新打开无需扫码。当前保存一台电脑，配对成功后替换原配置。请保留运行服务的终端，避免共享屏幕。</li>
+<li>首次 Azure 登录成功后，手机用 Android Keystore 加密保存配置和 refresh token，显示「已配对 · 电脑名」，随后获取 Session 列表。重新打开无需扫码。更换电脑时，新电脑成功返回列表后才替换原配置。请保留运行服务的终端，避免共享屏幕。</li>
 </ol>
 <aside>二维码不含 Azure token，但含远程控制密钥。只扫描自己的电脑，勿截图、录屏或发送给他人。重新显示二维码不会撤销旧码。</aside>
 <pre><code>$apk = Join-Path $HOME 'Downloads\relay.apk'
@@ -138,6 +138,8 @@ if ((Get-FileHash $apk -Algorithm SHA256).Hash -ne $expected) {
 <section id="help">
 <h2>08　故障排查</h2>
 <dl>
+<dt>登录后仍显示「尚未配对」或没有 Session 列表</dt>
+<dd>请覆盖安装最新版 APK。若显示「等待 Azure 登录」，请在 15 分钟内完成登录，并允许浏览器打开 Copilot Relay。若显示「配对未完成」，按下方错误提示重试。若已显示「已配对」，说明手机已保存配置。此时检查电脑端是否显示 Connected runtimes，再点击「刷新」。Storage 403 需检查手机账号的数据权限。</dd>
 <dt>一直显示 Waiting for Copilot App</dt>
 <dd>确认使用同一 Windows 用户，重启 App 并在普通本地 Session 发一条消息。检查用户级 mobile-relay extension 是否获准加载。纯 CLI 不能提供桌面 tools。</dd>
 <dt>提示 Already configured 或 Relay already running</dt>

@@ -43,7 +43,7 @@ footer{padding:0 0 36px}
 <header><div>
 <small>GHCP-MOBILE &nbsp; / &nbsp; ANDROID + WINDOWS &nbsp; / &nbsp; V0.1</small>
 <h1>Copilot Mobile Relay</h1>
-<p>中文设计与实现报告 · v0.1.3 · 2026 年 12 月 21 日</p>
+<p>中文设计与实现报告 · v0.1.4 · 2026 年 12 月 21 日</p>
 <p>手机通过 Azure Blob Storage 向自己的电脑发送指令。电脑保留 GitHub Copilot App 的登录状态、Session 和工作目录，无需开放入站端口。</p>
 </div></header>
 <main>
@@ -93,7 +93,7 @@ footer{padding:0 0 36px}
 <section>
 <h2><span class="num">05</span>安全和运维</h2>
 <table><tbody>
-<tr><td>设备配对</td><td>二维码包含电脑名、container URL、Tenant ID、Client ID 和 256-bit 配对 key，不包含 Azure token，仍需保密。手机扫码登录并取得列表后，在 Android Keystore 保护下加密保存配置和 refresh token。</td></tr>
+<tr><td>设备配对</td><td>二维码包含电脑名、container URL、Tenant ID、Client ID 和 256-bit 配对 key，不包含 Azure token，仍需保密。手机首次登录后，在 Android Keystore 保护下加密保存配置和 refresh token，再获取列表。电脑暂时离线时可稍后刷新。</td></tr>
 <tr><td>访问控制</td><td>电脑复用 Azure CLI 登录，手机通过系统浏览器使用 Microsoft Entra ID 和 Authorization Code + PKCE 登录。电脑需要读取资源、创建 container 和读写删除 Blob，手机需要读取和创建 Blob。管理员通过 Azure RBAC 控制数据权限。设备遗失时应停用服务、撤销授权并轮换 key。</td></tr>
 <tr><td>数据保护</td><td>HTTPS 传输，AES-256-GCM 加密，认证数据绑定 Blob 路径。Storage 仍可见大小、访问时间和随机 ID。电脑配置依赖本机用户目录权限。</td></tr>
 <tr><td>成本与清理</td><td>持续空闲轮询每天约 28,800 次读取，另有请求和回执读写。建议设置 lifecycle rule 清理超过一天的回执。轮换配对后需单独清理旧 container。</td></tr>
@@ -112,7 +112,7 @@ footer{padding:0 0 36px}
 </ol>
 </section>
 </main>
-<footer>实现版本 <a href="https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.3">v0.1.3</a>
+<footer>实现版本 <a href="https://github.com/richarddzh/ghcp-mobile/releases/tag/v0.1.4">v0.1.4</a>
  · <a href="https://github.com/richarddzh/ghcp-mobile/blob/main/docs/design.md">技术设计与代码索引</a>
  · <a href="https://github.com/richarddzh/ghcp-mobile#readme">部署说明</a>
  · <a href="https://github.com/github/app">GitHub Copilot App</a></footer>
